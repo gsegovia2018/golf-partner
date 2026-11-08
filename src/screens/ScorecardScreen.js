@@ -1,8 +1,8 @@
 import React, {
   useEffect, useRef, useState, useCallback, useMemo, useSyncExternalStore,
 } from 'react';
-import { useFocusEffect, CommonActions } from '@react-navigation/native';
-import { Text, Platform, Animated, Alert } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
+import { Text, Animated } from 'react-native';
 import ScreenContainer from '../components/ScreenContainer';
 import { haptic } from '../lib/haptics';
 
@@ -20,7 +20,6 @@ import {
   loadTournament, subscribeTournamentChanges,
   calcBestWorstBall, DEFAULT_SETTINGS,
   roundPairClinched, setScoringModeRoundPatches,
-  isRoundComplete, isTournamentFinished,
   getActiveTournamentSnapshot, getTournament, getTournamentSnapshot,
   deriveMeIdFromAuth,
 } from '../store/tournamentStore';
@@ -40,7 +39,6 @@ import { setupSignature, describeSetupChange } from './setupChangeNotice';
 import ScoringModeChangeSheet from '../components/ScoringModeChangeSheet';
 import { fallbackNoticeText } from '../components/scoringModes';
 import { attestCard } from '../store/officialStore';
-import { notifyRoundFinished } from '../store/notificationStore';
 import { leagueCardOf } from '../store/leagueSetup';
 import { useScorecardLeague } from '../hooks/useScorecardLeague';
 import { recordRoundCard } from '../lib/leagueOptIn';
@@ -57,7 +55,7 @@ import {
 import { cellView, discrepancies } from '../engine/cards';
 import { getRoundState, loadRound } from '../engine/store/roundState';
 import {
-  closeLive, getLastError, onSynced, openLive, pull, reconnect, schedulePush,
+  closeLive, getLastError, onSynced, openLive, pull, schedulePush,
 } from '../engine/store/replicator';
 import { useRoundPace } from '../hooks/useRoundPace';
 import { useRoundCards, useSyncStatus } from '../hooks/useRoundCards';
@@ -83,11 +81,13 @@ import { useAimStats } from '../hooks/useAimStats';
 import { getSwingProfile } from '../store/swingStore';
 import {
   resumeVerifiedUpTo, resumeHole, clampEnteredScore, getScorecardBackTarget,
-  buildScorecardTournamentBackState, shouldMarkTournamentFinishedFromScorecard,
-  canShowQuickFinish, buildConflictRows, roundDecisionNoticeForPair, unscoredHoles, holeRunsLabel,
+  buildScorecardTournamentBackState,
+  canShowQuickFinish, buildConflictRows, roundDecisionNoticeForPair,
 } from '../store/scorecardFlow';
-import { useConfirmSheet } from '../components/league/ConfirmSheet';
-import { everyoneFinishedAt, playerFinishedAt, roundEndedAt } from '../store/finishStamp';
+import { playerFinishedAt } from '../store/finishStamp';
+import { roundPhase, isFinished, isStampedEnd } from '../store/gamePhase';
+import { useScorecardFinish } from '../hooks/useScorecardFinish';
+import { scorecardOverlay } from './scorecardFinish';
 import { track } from '../lib/telemetry';
 
 // Stable empty roster so the useRoundRoster memo below does not see a new
@@ -145,8 +145,11 @@ export default function ScorecardScreen({ navigation, route }) {
   // re-created on every keystroke.
   const notesRef = useRef(notes);
   useEffect(() => { notesRef.current = notes; }, [notes]);
-  const [notesOpen, setNotesOpen] = useState(false);
-  const [flagFinderOpen, setFlagFinderOpen] = useState(false);
+  // The one user-opened sheet over the card, if any — they never stack:
+  // 'notes' | 'flagFinder' | 'lightbox' | 'sync' | 'leaderboard' | 'mode'.
+  // Closing names its sheet, so a late close never shuts the next one.
+  const [openSheet, setOpenSheet] = useState(null);
+  const closeSheet = useCallback((name) => setOpenSheet((cur) => (cur === name ? null : cur)), []);
   const [view, setView] = useState('hole'); // 'grid' | 'hole'
   const [currentHole, setCurrentHole] = useState(1);
   const currentHoleRef = useRef(1);
@@ -163,8 +166,9 @@ export default function ScorecardScreen({ navigation, route }) {
   // setScore/stepScore — declared earlier — must schedule against it. A ref
   // sidesteps the ordering conflict instead of hoisting goToNextHole up.
   const goToNextHoleRef = useRef(() => {});
-  // handleFinish does its own publish-then-navigate; the beforeRemove listener
-  // below must step aside for that navigation rather than re-intercepting it.
+  // The finish (useScorecardFinish) does its own publish-then-navigate; the
+  // beforeRemove listener below must step aside for that navigation rather
+  // than re-intercepting it. The finish machine keeps this ref in step.
   const finishingRef = useRef(false);
   // Re-entrancy guard: the listener re-dispatches the very action it just
   // blocked, which would otherwise be intercepted a second time.
@@ -177,25 +181,16 @@ export default function ScorecardScreen({ navigation, route }) {
   // Live replication status from the card engine
   // ('idle' | 'pending' | 'syncing' | 'error').
   const syncStatus = useSyncStatus();
-  // Round-complete celebration overlay before navigating to the summary.
-  const [roundCompleteVisible, setRoundCompleteVisible] = useState(false);
-  const [finishBusy, setFinishBusy] = useState(false);
-  const { ask: askFinish, sheet: finishSheet } = useConfirmSheet();
   // The finish gate sets this to { hole, playerId } to send the user to a
   // conflicted hole; HoleView consumes it to open the resolve sheet.
   const [conflictFocus, setConflictFocus] = useState(null);
   const clearConflictFocus = useCallback(() => setConflictFocus(null), []);
-  // Finish-time conflict summary sheet (Task 5) — open while handleFinish is
-  // blocked on unresolved score conflicts after the final flush.
-  const [finishConflictsOpen, setFinishConflictsOpen] = useState(false);
   // Mid-round conflict prompt: 'leave' = leave-hole verification for one hole,
   // 'peer' = a synced conflict that surfaced from another scorer's entries.
   const [holeConflictPrompt, setHoleConflictPrompt] = useState(null); // { source, hole? }
   // Official mode (Task 16): attest-my-card request in flight, and the last
   // attest error message (RPC can reject with "resolve discrepancies first").
   const [attestBusy, setAttestBusy] = useState(false);
-  // Official-only: whether the official gross leaderboard sheet is open.
-  const [officialLeaderboardOpen, setOfficialLeaderboardOpen] = useState(false);
   const [attestError, setAttestError] = useState(null);
   // Casual-mode read-only lock for finished rounds. Initialized to true once
   // when a complete round is first loaded; "Edit round" in the header flips
@@ -221,8 +216,6 @@ export default function ScorecardScreen({ navigation, route }) {
   } = useScoreCelebration();
   const [lightboxItems, setLightboxItems] = useState([]);
   const [lightboxIndex, setLightboxIndex] = useState(0);
-  const [lightboxVisible, setLightboxVisible] = useState(false);
-  const [syncSheetOpen, setSyncSheetOpen] = useState(false);
   const { items: roundMediaItems } = useRoundMedia(
     tournament?.id,
     tournament?.rounds?.[paramRoundIndex ?? tournament?.currentRound ?? 0]?.id,
@@ -520,7 +513,10 @@ export default function ScorecardScreen({ navigation, route }) {
   // Re-read the league members' status on focus and every minute while the
   // round is live (another member's opt-in on their own phone).
   const [leagueRefreshKey, setLeagueRefreshKey] = useState(0);
-  const leagueLive = !official && !!round?.id && !round?.finishedAt && !tournament?.finishedAt;
+  // Ended by a stamp (Finish, everyone's taps, the archive) — not just a full
+  // card: the live-round services below stop on it (gamePhase.js).
+  const roundEnded = isStampedEnd(roundPhase(tournament, round));
+  const leagueLive = !official && !!round?.id && !roundEnded;
   useFocusEffect(useCallback(() => {
     if (!leagueLive) return undefined;
     setLeagueRefreshKey((n) => n + 1);
@@ -579,10 +575,10 @@ export default function ScorecardScreen({ navigation, route }) {
     round,
     scores,
     createdAt: tournament?.createdAt ?? null,
-    enabled: !viewOnly && !tournament?.finishedAt,
+    enabled: !viewOnly && !roundEnded,
   });
   useRoundTracking({
-    active: !viewOnly && !tournament?.finishedAt && trackingGps.hasMap
+    active: !viewOnly && !roundEnded && trackingGps.hasMap
       && trackingGps.permissionGranted && trackingGps.fixState !== 'disabled',
     courseName: round?.courseName,
     holeNumber: currentHole,
@@ -594,15 +590,16 @@ export default function ScorecardScreen({ navigation, route }) {
       ? { userId: user.id, tournamentId: tournament.id, roundId: round.id, roundIndex }
       : null,
     why: {
-      viewOnly, finished: !!tournament?.finishedAt, hasMap: trackingGps.hasMap,
+      viewOnly, finished: roundEnded, hasMap: trackingGps.hasMap,
       permissionGranted: trackingGps.permissionGranted, fixState: trackingGps.fixState,
     },
   });
 
-  // Lock a freshly opened finished round to view-only. "Finished" means
-  // either this specific round has every player scored on every hole, OR the
-  // parent tournament/game was explicitly archived (`finishedAt` set) — a
-  // game can be finished early without filling in the remaining holes.
+  // Lock a freshly opened finished round to view-only. "Finished" is the
+  // round's phase (gamePhase.js): every player scored on every hole, a
+  // Finish stamp, or the archive — a game can be finished early without
+  // filling in the remaining holes; a reopened game opens editable.
+  // My own Finish locks it for me while the others play on.
   // Re-runs only when the displayed round changes (different round id), so
   // local edits made after "Edit round" don't silently re-lock when the last
   // score lands.
@@ -611,8 +608,8 @@ export default function ScorecardScreen({ navigation, route }) {
     if (!round || !players.length || !cardState.loaded) return;
     if (viewOnlyInitRoundIdRef.current === round.id) return;
     viewOnlyInitRoundIdRef.current = round.id;
-    const finished = isRoundComplete({ ...round, scores }, players) || !!tournament?.finishedAt
-      || roundEndedAt(tournament, round) != null || playerFinishedAt(round, meId) != null;
+    const finished = isFinished(roundPhase(tournament, round, { scores, players }))
+      || playerFinishedAt(round, meId) != null;
     setViewOnly(finished);
   }, [official, round, players, scores, cardState.loaded, tournament, meId]);
 
@@ -633,10 +630,10 @@ export default function ScorecardScreen({ navigation, route }) {
     }
     const marked = resumeVerifiedUpTo(round.holes, players, mine);
     setCurrentHole(resumeHole(round.holes, marked, {
-      complete: isRoundComplete({ ...round, scores }, players) || !!tournament?.finishedAt,
+      complete: isFinished(roundPhase(tournament, round, { scores, players })),
     }));
     setHoleResumed(true);
-  }, [official, round, players, scores, cardState, tournament?.finishedAt]);
+  }, [official, round, players, scores, cardState, tournament]);
   const settings = useMemo(
     () => ({
       ...DEFAULT_SETTINGS,
@@ -656,7 +653,6 @@ export default function ScorecardScreen({ navigation, route }) {
   const prevSettingsMode = usePrevious(settingsMode);
   const [noticeMessage, setNoticeMessage] = useState(null);
   const [roundDecisionNotice, setRoundDecisionNotice] = useState(null);
-  const [reopenPrompt, setReopenPrompt] = useState(false);
   const dismissModeNotice = useCallback(() => setNoticeMessage(null), []);
 
   // Setup that changed under us from ANOTHER phone (plan §6, fix 1): roster,
@@ -681,13 +677,13 @@ export default function ScorecardScreen({ navigation, route }) {
     setSetupNotice(msg);
   }, [official, tournament, roundIndex]);
   const dismissRoundDecisionNotice = useCallback(() => setRoundDecisionNotice(null), []);
-  const openModeSheet = useCallback(() => setReopenPrompt(true), []);
+  const openModeSheet = useCallback(() => setOpenSheet('mode'), []);
   // The one setup edit this screen dispatches. It goes through the serial save
   // chain like every other blob write (so it never races a note or tee-time
   // save), and a failure shows the save-error banner instead of rejecting
   // unhandled.
   const changeScoringMode = useCallback((chosenMode) => {
-    setReopenPrompt(false);
+    closeSheet('mode');
     if (chosenMode === currentMode) return Promise.resolve();
     localSetupEditRef.current = Date.now(); // our own pairs rebuild, not a peer's
     return enqueueSave(async () => {
@@ -705,7 +701,7 @@ export default function ScorecardScreen({ navigation, route }) {
       setTournament(updated);
       return updated;
     }).catch(() => {}); // enqueueSave already logged it and raised the banner
-  }, [currentMode, enqueueSave]);
+  }, [currentMode, enqueueSave, closeSheet]);
 
   useEffect(() => {
     if (prevSettingsMode && settingsMode && prevSettingsMode !== settingsMode) {
@@ -1214,6 +1210,46 @@ export default function ScorecardScreen({ navigation, route }) {
     }
   }, [leaveHole]);
 
+  // Back from the scorecard. The live center-tab action requests Tournament so
+  // the user lands on the active round summary while a round is live. Other
+  // in-progress casual scorecards usually have Tournament underneath in the
+  // stack, so pop instead of navigating to a fresh Tournament route. Official
+  // rounds come from JoinOfficial and need their own pop behavior preserved.
+  const goBack = useCallback(() => {
+    const target = getScorecardBackTarget({
+      official,
+      viewOnly,
+      canGoBack: typeof navigation.canGoBack === 'function' && navigation.canGoBack(),
+      requestedBackTarget,
+    });
+    if (target === 'previous') {
+      navigation.goBack();
+      return;
+    }
+    if (target === 'home') {
+      navigation.navigate('Main', { screen: 'Home', params: { viewMode: 'list' } });
+      return;
+    }
+    if (target === 'tournament' && typeof navigation.dispatch === 'function') {
+      navigation.dispatch((state) => ({
+        type: 'RESET',
+        payload: buildScorecardTournamentBackState(state),
+      }));
+      return;
+    }
+    navigation.navigate('Tournament');
+  }, [navigation, official, viewOnly, requestedBackTarget]);
+
+  // Finish: one machine, one run at a time (hooks/useScorecardFinish).
+  const finish = useScorecardFinish({
+    official, roundIndex, tid, meId, scores, names, playerIds, holeNumbers,
+    tournamentRef, currentHoleRef, lastMeIdRef, finishingRef,
+    queueDraft, actions, enqueueSave, setTournament, setViewOnly,
+    navigation, goBack, tl,
+  });
+  // The one overlay over the card: the finish's sheets win over a conflict prompt.
+  const overlay = scorecardOverlay({ finish: finish.phase, holeConflict: !!holeConflictPrompt });
+
   // Wear OS companion: the watch edits MY score only, on the same draft chain
   // a tap uses, as one queued unit per command. A write that lands behind the
   // publish of the hole it targets would open a draft nobody publishes, so it
@@ -1276,7 +1312,7 @@ export default function ScorecardScreen({ navigation, route }) {
     statGroups: appSettings.statGroups,
     geomVersion,
     blocked: official ? 'official' : viewOnly ? 'viewOnly'
-      : (holeConflictPrompt || finishConflictsOpen) ? 'dispute' : null,
+      : (holeConflictPrompt || finish.conflictsOpen) ? 'dispute' : null,
     onStrokes: watchStrokes,
     onShot: watchShot,
     onGoToHole: goToHole,
@@ -1296,8 +1332,9 @@ export default function ScorecardScreen({ navigation, route }) {
     }
     if (!fresh.length) return;
     // Never steal the screen from a prompt that is already up; the peer sheet
-    // derives its rows live, so anything new folds into it on its own.
-    if (finishConflictsOpen) return;
+    // derives its rows live, so anything new folds into it on its own. A
+    // finish under way holds them until it lets go.
+    if (finish.active) return;
     if (holeConflictPrompt) {
       if (holeConflictPrompt.source === 'peer') {
         for (const key of fresh) seenConflictKeysRef.current.add(key);
@@ -1306,7 +1343,7 @@ export default function ScorecardScreen({ navigation, route }) {
     }
     for (const key of fresh) seenConflictKeysRef.current.add(key);
     setHoleConflictPrompt({ source: 'peer', holes: disputes.length });
-  }, [disputes, official, viewOnly, round, finishConflictsOpen, holeConflictPrompt]);
+  }, [disputes, official, viewOnly, round, finish.active, holeConflictPrompt]);
 
   // A reconnect pushed and pulled everything at once: open ONE sheet for the
   // whole backlog rather than letting each arriving row race the effect above.
@@ -1344,35 +1381,6 @@ export default function ScorecardScreen({ navigation, route }) {
     else pendingHoleRef.current = null;
   }, [holeConflictPrompt, holeConflictRows, proceedFromLeave]);
 
-  // Back from the scorecard. The live center-tab action requests Tournament so
-  // the user lands on the active round summary while a round is live. Other
-  // in-progress casual scorecards usually have Tournament underneath in the
-  // stack, so pop instead of navigating to a fresh Tournament route. Official
-  // rounds come from JoinOfficial and need their own pop behavior preserved.
-  const goBack = useCallback(() => {
-    const target = getScorecardBackTarget({
-      official,
-      viewOnly,
-      canGoBack: typeof navigation.canGoBack === 'function' && navigation.canGoBack(),
-      requestedBackTarget,
-    });
-    if (target === 'previous') {
-      navigation.goBack();
-      return;
-    }
-    if (target === 'home') {
-      navigation.navigate('Main', { screen: 'Home', params: { viewMode: 'list' } });
-      return;
-    }
-    if (target === 'tournament' && typeof navigation.dispatch === 'function') {
-      navigation.dispatch((state) => ({
-        type: 'RESET',
-        payload: buildScorecardTournamentBackState(state),
-      }));
-      return;
-    }
-    navigation.navigate('Tournament');
-  }, [navigation, official, viewOnly, requestedBackTarget]);
 
   // Any way off this screen that isn't Next/Go-to-hole/Finish — hardware
   // back, the header back button, iOS swipe-back — must still publish the
@@ -1384,7 +1392,7 @@ export default function ScorecardScreen({ navigation, route }) {
     if (official || viewOnly || !round || !tid) return undefined;
     if (typeof navigation.addListener !== 'function') return undefined;
     const unsubscribe = navigation.addListener('beforeRemove', (e) => {
-      // handleFinish already published and is navigating itself; and a
+      // The finish already published and is navigating itself; and a
       // replayed action must be let through, not intercepted again.
       if (finishingRef.current || leavingViaBackRef.current) return;
       e.preventDefault();
@@ -1404,247 +1412,14 @@ export default function ScorecardScreen({ navigation, route }) {
     return unsubscribe;
   }, [official, viewOnly, round, tid, navigation, queueDraft, actions]);
 
-  // Finish flow: invoked from the last-hole "Finish" button or the game-level
-  // header flag. Shows a brief celebration, then routes to the round report.
-  // Single-round games are explicitly archived so partial rounds count as done.
-  const handleFinish = useCallback(async (opts) => {
-    if (finishBusy) return;
-    const t = tournamentRef.current;
-    const r = t?.rounds?.[roundIndex];
-    if (!t || !r) { goBack(); return; }
-
-    // Ask before anything is published or stamped, naming the holes still
-    // without a score. The conflict sheet re-enters with `confirmed` set.
-    if (!official && opts?.confirmed !== true) {
-      const missing = unscoredHoles(r.holes, t.players, scores);
-      const ok = await askFinish(missing.length > 0
-        ? {
-          title: tl('scorecard.screen.finishMissingTitle'),
-          message: tl('scorecard.screen.finishMissingBody', { count: missing.length, holes: holeRunsLabel(missing) }),
-          confirmLabel: tl('scorecard.screen.finishAnyway'),
-          cancelLabel: tl('scorecard.screen.keepPlaying'),
-          destructive: true,
-        }
-        : {
-          title: tl('scorecard.screen.finishConfirmTitle'),
-          message: tl('scorecard.screen.finishConfirmBody'),
-          confirmLabel: tl('scorecard.screen.finishRound'),
-          cancelLabel: tl('scorecard.screen.keepPlaying'),
-        });
-      if (!ok) return;
-    }
-
-    // Mark the finish as owning whatever navigation follows, so the
-    // beforeRemove listener (hardware back / swipe-back) steps aside instead
-    // of re-publishing and fighting this flow's own navigation.
-    finishingRef.current = true;
-
-    // Finish publishes the hole the scorer is standing on (R9), then pushes
-    // and pulls once so the gate below sees every other phone's card.
-    setFinishBusy(true);
-    try {
-      if (!official) {
-        await queueDraft(() => actions.publishHole(currentHoleRef.current));
-        if (isOnline()) await reconnect().catch(() => {});
-      }
-    } catch (err) {
-      // A failed local write must not abort the finish silently — surface it
-      // exactly like the finalize step's catch below.
-      finishingRef.current = false;
-      const message = err?.message ?? tl('scorecard.screen.finishFallback');
-      if (Platform.OS === 'web') window.alert(message);
-      else Alert.alert(tl('scorecard.screen.finishFailed'), message);
-      return;
-    } finally {
-      setFinishBusy(false);
-    }
-
-    // A round cannot finish while a hole still has two cards disagreeing —
-    // every hole must end on one agreed value. Cells only one scorer marked
-    // are listed for information and never block (blank rule). The summary
-    // sheet re-triggers handleFinish once the disputes are settled.
-    if (!official && tid) {
-      const st = getRoundState(tid, r.id);
-      if (discrepancies({ ...st, names }, playerIds, holeNumbers).length > 0) {
-        // Staying on the screen — the back listener needs to be armed again.
-        finishingRef.current = false;
-        setFinishConflictsOpen(true);
-        return;
-      }
-    }
-
-    const freshT = tournamentRef.current ?? t;
-    // Completion is judged on what this phone shows, not on the setup blob:
-    // scores live in the card engine now.
-    const liveRound = { ...r, scores };
-    const players = freshT.players ?? [];
-    const liveTournament = {
-      ...freshT,
-      rounds: freshT.rounds.map((rr, i) => (i === roundIndex ? liveRound : rr)),
-    };
-    const roundDone = isRoundComplete(liveRound, players);
-    const tournamentDone = isTournamentFinished(liveTournament);
-    const shouldMarkFinished = shouldMarkTournamentFinishedFromScorecard({
-      tournament: freshT,
-      tournamentDone,
-    });
-
-    // Finishing closes the scorecard, so the post-round screen must not sit
-    // on top of it: reset the stack to Home → destination so Back lands on
-    // Home rather than reopening the finished scorecard.
-    const goAfterFinish = (name, params) => {
-      navigation.dispatch(CommonActions.reset({
-        index: 1,
-        routes: [{ name: 'Main' }, { name, params }],
-      }));
-    };
-    const goToSummary = () => goAfterFinish('RoundSummary', {
-      tournamentId: freshT.id,
-      roundId: liveRound.id,
-    });
-
-    setFinishBusy(true);
-    try {
-      // Finish is mine: it ends MY round and leaves the others playing. The
-      // round (and a game) only ends once every account player has finished,
-      // or every hole is scored; the phone that sees that stamps it below.
-      // A scorer who is not on the card finishes for everyone, as before.
-      const myFinishAt = new Date().toISOString();
-      const casual = !official && freshT.kind !== 'official';
-      if (casual && meId && !liveRound.finishedBy?.[meId]) {
-        await enqueueSave(async () => {
-          const base = tournamentRef.current ?? liveTournament;
-          if (!base) return null;
-          const updated = await mutate(base, {
-            type: 'round.setPlayerFinished',
-            roundId: liveRound.id,
-            playerIds: [meId],
-            finishedAt: myFinishAt,
-          });
-          tournamentRef.current = updated;
-          setTournament(updated);
-          setViewOnly(true);
-          return updated;
-        });
-      }
-      const withMine = meId ? { ...liveRound, finishedBy: { ...(liveRound.finishedBy ?? {}), [meId]: liveRound.finishedBy?.[meId] ?? myFinishAt } } : liveRound;
-      const everyoneDone = !meId || roundDone || everyoneFinishedAt(freshT, withMine) != null;
-
-      // Stamp WHEN this round was finished. The feed orders on it, so it is
-      // written once — a later edit by anyone (score fix, note, handicap)
-      // must not resurface the round at the top of the feed. Official rounds
-      // finish through attestation, not here.
-      if (casual && everyoneDone && !liveRound.finishedAt) {
-        const roundFinishedAt = new Date().toISOString();
-        await enqueueSave(async () => {
-          const base = tournamentRef.current ?? liveTournament;
-          if (!base) return null;
-          const updated = await mutate(base, {
-            type: 'round.setFinished',
-            roundId: liveRound.id,
-            finishedAt: roundFinishedAt,
-          });
-          tournamentRef.current = updated;
-          setTournament(updated);
-          return updated;
-        });
-      }
-
-      if (shouldMarkFinished && everyoneDone && !freshT.finishedAt) {
-        const finishedAt = new Date().toISOString();
-        await enqueueSave(async () => {
-          const base = tournamentRef.current ?? liveTournament;
-          if (!base) return null;
-          const updated = await mutate(base, {
-            type: 'tournament.setFinished',
-            finishedAt,
-          });
-          tournamentRef.current = updated;
-          setTournament(updated);
-          setViewOnly(true);
-          return updated;
-        });
-      }
-
-      // Notify the finisher's friends that a casual round wrapped up. Official
-      // rounds notify server-side on attestation, so skip them here.
-      // Best-effort — a failure never blocks finishing the round.
-      if (!official && freshT.kind !== 'official') {
-        notifyRoundFinished({
-          tournamentId: freshT.id,
-          roundId: liveRound.id,
-          roundIndex,
-          tournamentName: freshT.name,
-          courseName: liveRound.courseName,
-        }).catch(() => {});
-      }
-
-      track('round_finished', { tid: freshT.id, round: roundIndex, kind: freshT.kind ?? null, official: !!official });
-      haptic('success');
-      setRoundCompleteVisible(true);
-      setTimeout(() => {
-        setRoundCompleteVisible(false);
-        setFinishBusy(false);
-        // A league round goes on to submit and confirm the card first, even
-        // when it is a tournament's last round (R17): the card has a deadline,
-        // the tournament summary is still there afterwards.
-        const league = !official && leagueCardOf(freshT, lastMeIdRef.current, liveRound.id);
-        if (league) {
-          goAfterFinish('LeagueValidate', {
-            leagueId: league.leagueId,
-            cardId: league.cardId,
-            tournamentId: freshT.id,
-            roundId: liveRound.id,
-          });
-        } else if (tournamentDone && freshT.kind !== 'game' && !official) {
-          const title = tl('scorecard.screen.tournamentDone');
-          const message = tl('scorecard.screen.tournamentDoneBody');
-          if (Platform.OS === 'web') {
-            if (window.confirm(`${title}\n${message}`)) {
-              navigation.navigate('Finished');
-            } else {
-              goToSummary();
-            }
-          } else {
-            Alert.alert(title, message, [
-              { text: tl('scorecard.screen.viewSummary'), style: 'cancel', onPress: goToSummary },
-              { text: tl('scorecard.screen.finishTournament'), onPress: () => navigation.navigate('Finished') },
-            ]);
-          }
-        } else {
-          // Non-official rounds drop the finisher into their personal Report
-          // Card for the round just played. collectMyRounds keys rounds as
-          // `${tournamentId}:${roundIndex}` — match that here. The tournament-
-          // complete / archive branch above keeps using goToSummary unchanged.
-          if (!official && freshT.kind !== 'official') {
-            goAfterFinish('MyStats', {
-              tab: 'reportCard',
-              roundKey: `${freshT.id}:${roundIndex}`,
-            });
-          } else {
-            goToSummary();
-          }
-        }
-      }, roundDone ? 1400 : 400);
-    } catch (err) {
-      // Staying on the screen — the back listener needs to be armed again.
-      finishingRef.current = false;
-      setFinishBusy(false);
-      const message = err?.message ?? tl('scorecard.screen.finishFallback');
-      if (Platform.OS === 'web') window.alert(message);
-      else Alert.alert(tl('scorecard.screen.finishFailed'), message);
-    }
-  }, [roundIndex, navigation, goBack, official, finishBusy, enqueueSave, queueDraft, actions,
-    tid, names, playerIds, holeNumbers, scores, tl, askFinish, meId]);
-
   // The finish sheet closes itself the moment the last dispute is agreed (on
   // this phone or a peer's) and carries on with the finish — no "all agreed"
   // screen to tap through.
+  const { conflictsOpen: finishConflictsOpen, resume: resumeFinish } = finish;
   useEffect(() => {
     if (!finishConflictsOpen || conflictRows.length > 0) return;
-    setFinishConflictsOpen(false);
-    handleFinish({ confirmed: true });
-  }, [finishConflictsOpen, conflictRows, handleFinish]);
+    resumeFinish();
+  }, [finishConflictsOpen, conflictRows, resumeFinish]);
 
   // Official mode (Task 16): attest the token holder's own card. Replaces the
   // casual "finish" affordance for official rounds. Disabled while the holder
@@ -1679,7 +1454,7 @@ export default function ScorecardScreen({ navigation, route }) {
       onPress: () => {
         setLightboxItems(roundMediaItems);
         setLightboxIndex(0);
-        setLightboxVisible(true);
+        setOpenSheet('lightbox');
       },
     }] : [],
   });
@@ -1717,18 +1492,18 @@ export default function ScorecardScreen({ navigation, route }) {
         onBack={goBack}
         syncStatus={syncStatus}
         saveError={saveError}
-        onOpenSync={() => setSyncSheetOpen(true)}
+        onOpenSync={() => setOpenSheet('sync')}
         showEditRound={!official && viewOnly}
         onEditRound={() => setViewOnly(false)}
         view={view}
         onToggleView={() => setView(nextView)}
         showLeaderboard={official && !appSettings.noSpoilers}
-        onOpenLeaderboard={() => setOfficialLeaderboardOpen(true)}
+        onOpenLeaderboard={() => setOpenSheet('leaderboard')}
         showNotesControls={showNotesControls}
         hasCurrentNotes={hasCurrentNotes}
-        onOpenNotes={() => setNotesOpen(true)}
+        onOpenNotes={() => setOpenSheet('notes')}
         showFlagFinder={showFlagFinder}
-        onOpenFlagFinder={() => setFlagFinderOpen(true)}
+        onOpenFlagFinder={() => setOpenSheet('flagFinder')}
         leagueLayer={leagueLayer}
         onAttachMemory={openCapturePicker}
       />
@@ -1761,12 +1536,12 @@ export default function ScorecardScreen({ navigation, route }) {
         />
       )}
       <ScoringModeChangeSheet
-        visible={reopenPrompt}
+        visible={openSheet === 'mode'}
         playerCount={(tournament?.players ?? []).length}
         defaultMode={currentMode}
         title={tl('scorecard.screen.changeMode')}
         onConfirm={changeScoringMode}
-        onCancel={() => setReopenPrompt(false)}
+        onCancel={() => closeSheet('mode')}
       />
 
       {leagueLayer.toast ? (
@@ -1802,10 +1577,10 @@ export default function ScorecardScreen({ navigation, route }) {
           editable={editable}
           onNext={goToNextHole}
           onGoToHole={goToHole}
-          onFinish={handleFinish}
+          onFinish={finish.finish}
           holeCount={holeCount}
           showQuickFinish={showQuickFinish}
-          finishBusy={finishBusy}
+          finishBusy={finish.busy}
           showRunning={showRunning}
           getScoreAnim={getScoreAnim}
           celebration={celebration}
@@ -1858,8 +1633,8 @@ export default function ScorecardScreen({ navigation, route }) {
         <NotesSheet
           s={s}
           theme={theme}
-          visible={notesOpen}
-          onClose={() => setNotesOpen(false)}
+          visible={openSheet === 'notes'}
+          onClose={() => closeSheet('notes')}
           currentHole={currentHole}
           holeNote={holeNote}
           roundNote={roundNote}
@@ -1870,14 +1645,14 @@ export default function ScorecardScreen({ navigation, route }) {
 
       {mediaSheets}
       <MediaLightbox
-        visible={lightboxVisible}
+        visible={openSheet === 'lightbox'}
         items={lightboxItems}
         initialIndex={lightboxIndex}
-        onClose={() => setLightboxVisible(false)}
+        onClose={() => closeSheet('lightbox')}
       />
       <SyncStatusSheet
-        visible={syncSheetOpen}
-        onClose={() => setSyncSheetOpen(false)}
+        visible={openSheet === 'sync'}
+        onClose={() => closeSheet('sync')}
         status={official ? undefined : syncStatus}
         lastError={official ? null : getLastError(tid)}
         cardsPending={!official && cardState.pending.cards}
@@ -1895,25 +1670,22 @@ export default function ScorecardScreen({ navigation, route }) {
         onNotThisRound={leagueLayer.notThisRound}
       />
       <FlagFinderView
-        visible={flagFinderOpen}
+        visible={openSheet === 'flagFinder'}
         courseName={round.courseName}
         holeNumber={currentHole}
-        onClose={() => setFlagFinderOpen(false)}
+        onClose={() => closeSheet('flagFinder')}
       />
-      {finishSheet}
+      {finish.sheet}
       <ConflictWizardSheet
-        visible={finishConflictsOpen}
-        onClose={() => setFinishConflictsOpen(false)}
+        visible={overlay === 'finishConflicts'}
+        onClose={finish.dismissConflicts}
         rows={conflictRows}
         localAuthorIds={localAuthorIds}
         onPick={(playerId, hole, value) => resolveConflict(playerId, hole, value)}
         primaryLabel={tl('scorecard.screen.finishRound')}
-        onPrimary={() => {
-          setFinishConflictsOpen(false);
-          handleFinish({ confirmed: true });
-        }}
+        onPrimary={finish.resume}
       />
-      {holeConflictPrompt && (() => {
+      {overlay === 'holeConflict' && (() => {
         const pending = holeConflictRows.length > 0;
         const leave = holeConflictPrompt.source === 'leave';
         const close = () => {
@@ -1937,13 +1709,13 @@ export default function ScorecardScreen({ navigation, route }) {
         );
       })()}
 
-      {roundCompleteVisible && <RoundCompleteOverlay s={s} theme={theme} />}
+      {overlay === 'roundComplete' && <RoundCompleteOverlay s={s} theme={theme} />}
 
       {official && (
         <OfficialLeaderboardSheet
           s={s}
-          visible={officialLeaderboardOpen}
-          onClose={() => setOfficialLeaderboardOpen(false)}
+          visible={openSheet === 'leaderboard'}
+          onClose={() => closeSheet('leaderboard')}
           rows={officialLeaderboard}
         />
       )}
