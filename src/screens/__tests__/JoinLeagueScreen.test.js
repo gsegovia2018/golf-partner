@@ -118,6 +118,15 @@ describe('JoinLeagueScreen', () => {
     await waitFor(() => getByText("This invite code isn't valid"));
   });
 
+  test('a failed load offers Try again, which loads the league', async () => {
+    store.getLeagueByCode.mockRejectedValueOnce(new Error('You need a connection to do this.'));
+    const { getByText, findByText } = render(wrap(<JoinLeagueScreen navigation={navigation} route={route} />));
+    await findByText('You need a connection to do this.');
+    fireEvent.press(getByText('Try again'));
+    await findByText('Join El Club del Mulligan');
+    expect(store.getLeagueByCode).toHaveBeenCalledTimes(2);
+  });
+
   test('a real account is not asked for name or email', async () => {
     mockAuth.user = { id: 'u1', is_anonymous: false, email: 'marcos@example.com' };
     const { getByText, queryByLabelText, queryByText } = render(wrap(<JoinLeagueScreen navigation={navigation} route={route} />));

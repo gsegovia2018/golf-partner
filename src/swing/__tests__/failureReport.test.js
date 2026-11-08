@@ -12,6 +12,12 @@ describe('failureOf', () => {
     expect(failureOf({ code: 'ERR_UNSUPPORTED_VIDEO', message: 'no readable image' }, 'pose').error).toBe('video');
   });
 
+  it('a cancel is not a failure, and neither a cancel nor a busy native is kept on the swing', () => {
+    expect(failureOf({ code: 'ERR_CANCELLED', message: 'cancelled' }, 'pose')).toMatchObject({ error: 'cancelled', kept: false });
+    expect(failureOf({ code: 'ERR_BUSY', message: 'busy' }, 'pose')).toMatchObject({ error: 'failed', kept: false });
+    expect(failureOf({ code: 'ERR_ANALYZE' }, 'pose').kept).toBe(true);
+  });
+
   it('survives a thrown string and caps a long message', () => {
     expect(failureOf('boom', 'reading').detail).toMatchObject({ code: null, message: 'boom' });
     expect(failureOf(new Error('x'.repeat(1000))).detail.message).toHaveLength(400);

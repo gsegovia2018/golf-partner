@@ -83,7 +83,7 @@ export default function MediaLightbox({ visible, items, initialIndex, onClose })
   const onDelete = () => {
     const proceed = async () => {
       try {
-        if (current.status === 'uploading' || current.status === 'failed') {
+        if (current.status !== 'uploaded') {
           await removeQueueEntry(current.id);
         } else {
           await deleteMedia(current);

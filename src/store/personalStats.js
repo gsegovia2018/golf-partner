@@ -27,6 +27,7 @@ import { causesForLeak } from './coachCauses';
 import { shotBenchmarkForHandicap } from './shotBenchmarks';
 import { roundDifferential } from './handicapIndex';
 import { roundEndedAt, roundStartedAt } from './finishStamp';
+import { roundPhase, isFinished } from './gamePhase';
 import { msg, raw } from './statsMsg';
 import { missReasonStats } from './missReasons';
 import { formatDate, t as translate } from '../i18n';
@@ -365,14 +366,14 @@ export function collectMyRounds(tournaments, userId, displayName, opts = {}) {
       if (!myScores || Object.keys(myScores).length === 0) return;
       const holes = round.holes || [];
       // isComplete is the honest signal: every round hole actually has a
-      // score. `completed` is looser — it also trusts an explicit
-      // tournament finish (finishedAt) even when the round itself stopped
+      // score. `completed` is looser — it also trusts an explicit finish
+      // (gamePhase: Finish stamps, the archive) even when the round itself stopped
       // early, e.g. a game called after 6 of 18 holes. That looseness is
       // fine for "should this round be selected by default", but round-total
       // metrics (avgPoints, bestRoundPoints, …) need isComplete or a 6-hole
       // game gets averaged in as if it were a full round.
       const isComplete = holes.length > 0 && holes.every((h) => myScores[h.number] != null);
-      const completed = !!t.finishedAt || isComplete;
+      const completed = isComplete || isFinished(roundPhase(t, round));
       const handicap = getPlayingHandicap(round, me);
       let points = 0;
       let holesPlayed = 0;

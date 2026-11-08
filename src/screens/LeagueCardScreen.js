@@ -1,3 +1,5 @@
+import { isActiveAdmin } from '../store/leagueMembership';
+import { isPosted, isVoid } from '../store/leagueCardPhase';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { View, Text, TouchableOpacity, ScrollView, ActivityIndicator, Image, StyleSheet } from 'react-native';
 import { Feather } from '@expo/vector-icons';
@@ -62,8 +64,8 @@ export default function LeagueCardScreen({ navigation, route }) {
   const timeline = useCardEvents(card?.spot ? null : card?.id, version);
 
   const isOwner = !!card && card.userId === meId;
-  const isAdmin = !!data?.members.find((m) => m.userId === meId && !m.leftAt && m.role === 'admin');
-  const otherAdmin = !!data?.members.some((m) => m.userId !== meId && !m.leftAt && m.role === 'admin');
+  const isAdmin = !!data?.members.find((m) => m.userId === meId && isActiveAdmin(m));
+  const otherAdmin = !!data?.members.some((m) => m.userId !== meId && isActiveAdmin(m));
   const items = useMemo(() => {
     const share = shareCardAction(card, isOwner);
     const rest = cardActions(card, { isOwner, isAdmin, otherAdmin }, data?.league, now, { when: stamp, clock: timeLabel });
@@ -113,10 +115,10 @@ export default function LeagueCardScreen({ navigation, route }) {
   }
 
   const offApp = card.source === 'offapp';
-  const scored = !!card.holes && (card.status === 'confirmed' || card.status === 'submitted');
+  const scored = !!card.holes && isPosted(card);
   const missed = isMissed(card);
   const awaiting = needsApproval(card);
-  const voided = card.status === 'void';
+  const voided = isVoid(card);
   const withdrawn = voided && (card.voidKind === 'withdrawn' || card.voidKind === 'auto_withdrawn');
   const badge = voided ? (withdrawn ? t('league.void.badgeWithdrawn') : t('league.void.badge')) : missed ? t('league.cardScreen.badge.notPosted')
     : awaiting ? t('league.cardScreen.badge.awaiting')

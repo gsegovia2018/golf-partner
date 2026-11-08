@@ -53,6 +53,12 @@ async function upload(path, body, contentType) {
  * Uploads the swing (video, share.json, one still per key frame) under its link and opens it.
  * onProgress({ done, total }) after each file. Resolves to the token; the swing's row keeps it.
  * Sharing a swing again replaces its files and keeps its link.
+ *
+ * The row's `share`: { token, at, state: 'uploading' } from the moment the server has the link
+ * (it exists there from start_swing_share on, closed to the public until finish), then { token, at }
+ * once it is open. So the phone can always stop what it started: a first share that fails mid-way
+ * removes its files and closes the link (when that fails too, the token stays and Stop sharing or
+ * deleting the swing closes it); a re-share that fails keeps its link to retry or stop.
  */
 export async function shareSwing(swingId, { onProgress } = {}) {
   const row = getSwing(swingId);
@@ -65,37 +71,56 @@ export async function shareSwing(swingId, { onProgress } = {}) {
   const video = await readSwingBytes(swingId, 'video.mp4');
   if (!video) throw new SwingShareError('Video missing');
 
+  const again = !!row.share?.token;
   const token = await rpc('start_swing_share', {
     p_swing_id: swingId,
     p_title: hasCustomName(row) ? row.name : null,
     p_club: row.club ?? null,
     p_recorded_at: row.createdAt ?? null,
   });
+  await setSwingShare(swingId, { token, at: row.share?.at ?? null, state: 'uploading' });
 
-  const stills = [];
-  for (const f of frames) {
-    // a frame without a still on disk is shown without its picture, never blocks the share
-    const bytes = await readSwingBytes(swingId, `frames/${f}.jpg`);
-    if (bytes) stills.push([f, bytes]);
-  }
-  const total = 2 + stills.length;
-  let done = 0;
-  const step = () => { done += 1; onProgress?.({ done, total }); };
-  onProgress?.({ done, total });
+  try {
+    const stills = [];
+    for (const f of frames) {
+      // a frame without a still on disk is shown without its picture, never blocks the share
+      const bytes = await readSwingBytes(swingId, `frames/${f}.jpg`);
+      if (bytes) stills.push([f, bytes]);
+    }
+    const total = 2 + stills.length;
+    let done = 0;
+    const step = () => { done += 1; onProgress?.({ done, total }); };
+    onProgress?.({ done, total });
 
-  await upload(sharePaths.video(token), bufferOf(video), 'video/mp4');
-  step();
-  for (const [f, bytes] of stills) {
-    await upload(sharePaths.still(token, f), bufferOf(bytes), 'image/jpeg');
+    await upload(sharePaths.video(token), bufferOf(video), 'video/mp4');
     step();
-  }
-  const payload = sharePayload({ analysis, pose, frames: stills.map(([f]) => f) });
-  await upload(sharePaths.json(token), JSON.stringify(payload), 'application/json');
-  step();
+    for (const [f, bytes] of stills) {
+      await upload(sharePaths.still(token, f), bufferOf(bytes), 'image/jpeg');
+      step();
+    }
+    const payload = sharePayload({ analysis, pose, frames: stills.map(([f]) => f) });
+    await upload(sharePaths.json(token), JSON.stringify(payload), 'application/json');
+    step();
+    if (again) await dropStaleStills(token, stills.map(([f]) => f));
 
-  await rpc('finish_swing_share', { p_token: token });
+    await rpc('finish_swing_share', { p_token: token });
+  } catch (e) {
+    if (!again) { try { await unshareSwing(swingId); } catch { /* the token stays: Stop sharing / delete close it */ } }
+    throw e;
+  }
   await setSwingShare(swingId, { token, at: new Date().toISOString() });
   return token;
+}
+
+// A re-share's key frames can differ from the last one's: the stills it no longer lists go, so the
+// link's folder holds one share, not two. Best effort: share.json lists the frames the page shows.
+async function dropStaleStills(token, kept) {
+  try {
+    const listed = await bucket().list(`${token}/frames`, { limit: 1000 });
+    const keep = new Set(kept.map((f) => `${f}.jpg`));
+    const stale = (listed?.data ?? []).filter((o) => !keep.has(o.name)).map((o) => `${token}/frames/${o.name}`);
+    if (stale.length) await bucket().remove(stale);
+  } catch { /* left behind, never shown */ }
 }
 
 /** Deletes the link's files, then the link. The swing on the phone stays. No-op when not shared. */

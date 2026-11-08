@@ -7,7 +7,7 @@ import { scoringModeUsesTeams, isScrambleMode } from '../../components/scoringMo
 import { ScoringModeSheet, TeamsSettingsFields, BestBallValueFields } from '../../components/ScoringModePicker';
 import { mutate } from '../../store/mutate';
 import { reopenGame } from '../../store/reopenGame';
-import { roundEndedAt } from '../../store/finishStamp';
+import { gamePhase, isFinished } from '../../store/gamePhase';
 import { roundScoringMode, buildTeamsForMode, roundBestBallValues } from '../../store/scoring';
 import { useT } from '../../i18n';
 import { showError, pairsPreviewText } from './homeShared';
@@ -192,8 +192,8 @@ export default function GameSheets({
 
   function renderFinishItem() {
     const isGameKind = tournament.kind === 'game';
-    // A game also ends when every player tapped Finish (no archive stamp).
-    if (tournament.finishedAt || (isGameKind && roundEndedAt(tournament, tournament.rounds?.[0]) != null)) {
+    // Archived, ended by its Finish taps, or fully scored (gamePhase).
+    if (isFinished(gamePhase(tournament))) {
       return (
         <TouchableOpacity
           style={s.menuItem}

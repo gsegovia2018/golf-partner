@@ -77,6 +77,22 @@ describe('LeagueSettingsScreen', () => {
     }));
   });
 
+  test('a second save keeps "Saved" for its own 2 s, not the first one', async () => {
+    jest.useFakeTimers();
+    store.getLeague.mockResolvedValue(snapshot());
+    const { getByText, findByText, queryByText, getByDisplayValue } = render(wrap(<LeagueSettingsScreen navigation={navigation} route={route} />));
+    await waitFor(() => getByDisplayValue('El Club'));
+    fireEvent.press(getByText('Save rules'));
+    await findByText('Saved');
+    act(() => { jest.advanceTimersByTime(1500); });
+    fireEvent.press(getByText('Saved'));
+    await waitFor(() => expect(store.updateLeagueRules).toHaveBeenCalledTimes(2));
+    act(() => { jest.advanceTimersByTime(1000); });
+    expect(queryByText('Saved')).toBeTruthy();
+    act(() => { jest.advanceTimersByTime(1100); });
+    expect(queryByText('Save rules')).toBeTruthy();
+  });
+
   test('the points table is the bar chart, starting from the league\'s table', async () => {
     store.getLeague.mockResolvedValue(snapshot());
     const { getByLabelText, queryByDisplayValue } = render(wrap(<LeagueSettingsScreen navigation={navigation} route={route} />));

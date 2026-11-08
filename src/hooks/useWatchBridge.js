@@ -8,6 +8,7 @@ import {
 } from '../store/watchProtocol';
 import { DEFAULT_SHOT, missParts } from '../components/scorecard/constants';
 import { NOTIFICATION_MIN_DELTA_M } from './useRoundTracking';
+import { mayDriveTracking } from '../store/trackingSession';
 
 // Mirrors the live scorecard to the Wear OS watch and applies the watch's
 // commands through the scorecard's own callbacks, so a watch tap is
@@ -151,9 +152,15 @@ export function watchInputsOf({
 // `getCurrentHole` reads the hole the scorecard is on right now (a ref), not as
 // of the last render: a command queued behind a hole move must see the move.
 // The handlers may return promises; the ack waits for them.
+// `session` is the scorecard's tracking session from useRoundTracking: once a
+// newer scorecard owns it, this one neither pushes, applies commands nor
+// blanks the watch on unmount. Without one (tests) the bridge always drives.
 export function useWatchBridge({
-  active, onStrokes, onShot, onGoToHole, getCurrentHole, geomVersion, ...inputs
+  active, onStrokes, onShot, onGoToHole, getCurrentHole, geomVersion, session, ...inputs
 }) {
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
+  const drives = useCallback(() => !sessionRef.current || mayDriveTracking(sessionRef.current.current), []);
   const [ackTick, setAckTick] = useState(0);
   const forceRef = useRef(false);
   const last = useRef(null); // { key, center } of the last state pushed
@@ -193,6 +200,7 @@ export function useWatchBridge({
   });
 
   useEffect(() => {
+    if (!drives()) return;
     const prev = last.current;
     const moved = prev && prev.center != null && center != null
       && Math.abs(prev.center - center) >= NOTIFICATION_MIN_DELTA_M;
@@ -221,7 +229,7 @@ export function useWatchBridge({
     let live = true;
     let chain = Promise.resolve();
     const handle = async (json) => {
-      if (!live) return;
+      if (!live || !drives()) return;
       const ctx = latest.current;
       const cmd = parseWatchCommand(json);
       if (cmd && !firstSighting(cmd.id)) { ackRef.current = cmd.id; republish(); return; }
@@ -261,12 +269,14 @@ export function useWatchBridge({
     return () => {
       live = false;
       sub.remove();
-      // Leaving the scorecard: the watch must not keep showing a stale hole.
+      // Leaving the scorecard: the watch must not keep showing a stale hole —
+      // unless a newer scorecard already shows it the current one.
+      if (!drives()) return;
       last.current = null;
       holeMark.current = { hole: null, rev: 0 };
       setWatchState(watchStateOf({
         rev: takeRev(), ack: ackRef.current, lastReject: rejectRef.current, round: null,
       }), { urgent: true });
     };
-  }, [republish]);
+  }, [republish, drives]);
 }

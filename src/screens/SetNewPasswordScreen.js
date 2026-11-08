@@ -4,6 +4,7 @@ import {
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { supabase } from '../lib/supabase';
+import { signOut } from '../lib/signOut';
 import { validateNewPassword, MIN_LENGTH } from '../lib/passwordReset';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../theme/ThemeContext';
@@ -56,7 +57,7 @@ export default function SetNewPasswordScreen() {
   async function cancel() {
     setLoading(true);
     try {
-      await supabase.auth.signOut();
+      await signOut();
     } catch {
       // Ignore — clearing the recovery flag below still frees the user.
     } finally {

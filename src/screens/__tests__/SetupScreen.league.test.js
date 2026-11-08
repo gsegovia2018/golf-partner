@@ -227,32 +227,31 @@ describe('SetupScreen league switch', () => {
       store.announceLeagueCard.mockRejectedValue(new Error('You already have your October card.'));
     });
 
+    // The themed confirm (useConfirm): title, message, Cancel / Start normal game.
     async function startAndGetDialog() {
       const utils = render(wrap(
         <SetupScreen navigation={navigation} route={{ params: params({ leagueId: 'L1' }) }} />,
       ));
       await utils.findByText(/strokes from your league handicap/);
       fireEvent.press(utils.getByText('Start Game'));
-      await waitFor(() => expect(Alert.alert).toHaveBeenCalled());
-      const [title, message, buttons] = Alert.alert.mock.calls[0];
-      return { title, message, buttons };
+      await utils.findByText("Couldn't announce your card");
+      return utils;
     }
 
     test('shows the server message and creates nothing until the user decides', async () => {
-      const { title, message, buttons } = await startAndGetDialog();
-      expect(title).toBe("Couldn't announce your card");
-      expect(message).toContain('You already have your October card.');
-      expect(buttons.map((b) => b.text)).toEqual(['Cancel', 'Start normal game']);
+      const utils = await startAndGetDialog();
+      expect(utils.getByText(/You already have your October card\./)).toBeTruthy();
+      expect(utils.getByText('Start normal game')).toBeTruthy();
       expect(mutate).not.toHaveBeenCalled();
 
-      await act(async () => { buttons[0].onPress(); });
+      await act(async () => { fireEvent.press(utils.getByText('Cancel')); });
       await flush();
       expect(mutate).not.toHaveBeenCalled();
     });
 
     test('"Start normal game" creates it without the league link or handicap', async () => {
-      const { buttons } = await startAndGetDialog();
-      await act(async () => { buttons[1].onPress(); });
+      const utils = await startAndGetDialog();
+      await act(async () => { fireEvent.press(utils.getByText('Start normal game')); });
       await waitFor(() => expect(mutate).toHaveBeenCalled());
       const t = createdTournament();
       expect(t.league).toBeUndefined();

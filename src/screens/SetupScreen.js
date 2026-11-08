@@ -54,6 +54,9 @@ import LeagueCardsList from '../components/league/LeagueCardsList';
 import { useT, t as translate, t as tNow, formatNumber, formatDate } from '../i18n';
 import { applyFinalStrokes, finalStrokeList, finalStrokesRecord } from '../store/leagueFinal';
 import { circleText } from '../theme/circleText';
+import useWizard from '../hooks/useWizard';
+import ConfirmModal, { useConfirm } from './home/ConfirmModal';
+import { makeStyles as makeHomeStyles } from './home/homeStyles';
 
 // Deep green used for the Review hero band — fixed in both themes so white
 // hero text always has strong contrast.
@@ -62,27 +65,6 @@ const HERO_GREEN = '#024d36';
 // Stable id for a round so React keys / removal survive reordering.
 let _roundIdSeq = 0;
 function newRoundId() { return `setup-r${Date.now()}-${_roundIdSeq++}`; }
-
-// The league announce failed: start a normal game instead, or stay here.
-async function askStartWithoutLeague(leagueName, reason) {
-  const title = tNow('league.cards.failTitle');
-  const message = tNow('league.setup.failMessage', { reason, league: leagueName });
-  if (Platform.OS === 'web') return window.confirm(`${title}\n\n${message}`);
-  return new Promise((resolve) => Alert.alert(
-    title, message,
-    [{ text: tNow('common.cancel'), style: 'cancel', onPress: () => resolve(false) },
-     { text: tNow('league.setup.startNormal'), onPress: () => resolve(true) }],
-  ));
-}
-
-async function confirmDialog(title, message, confirmLabel = translate('setup.screen.remove')) {
-  if (Platform.OS === 'web') return window.confirm(`${title}\n\n${message}`);
-  return new Promise((resolve) => Alert.alert(
-    title, message,
-    [{ text: translate('setup.screen.cancel'), style: 'cancel', onPress: () => resolve(false) },
-     { text: confirmLabel, style: 'destructive', onPress: () => resolve(true) }],
-  ));
-}
 
 function buildGameName(courseName) {
   const stamp = formatDate(new Date(), 'day');
@@ -133,7 +115,7 @@ export default function SetupScreen({ navigation, route }) {
     ...(isGame ? GAME_DEFAULT_SETTINGS : DEFAULT_SETTINGS),
     ...settingsPatch,
   }));
-  const [rawStep, setStep] = useState(() => initialStepIndex(initialSteps, route?.params?.initialStep));
+  const initialStep = initialStepIndex(initialSteps, route?.params?.initialStep);
   const [postCreateInvite, setPostCreateInvite] = useState({
     visible: false,
     loading: false,
@@ -210,7 +192,17 @@ export default function SetupScreen({ navigation, route }) {
     : [];
   // A switch already on (the board's "Play with the app") waits for the list.
   const leagueChecking = leagueCheckingLeagues || (leagueListMode && leagueOn && leagueStatus.loading);
-  const startBusyRef = useRef(false);
+  const { confirm, confirmState, resolveConfirm } = useConfirm();
+  const confirmStyles = useMemo(() => makeHomeStyles(theme), [theme]);
+  const confirmRemove = (title, message) => confirm({
+    title, message, confirmLabel: translate('setup.screen.remove'), destructive: true,
+  });
+  // The league announce failed: start a normal game instead, or stay here.
+  const askStartWithoutLeague = (leagueName, reason) => confirm({
+    title: tNow('league.cards.failTitle'),
+    message: tNow('league.setup.failMessage', { reason, league: leagueName }),
+    confirmLabel: tNow('league.setup.startNormal'),
+  });
   const t = useT();
 
   // The league Final (LeagueFinalScreen): { leagueId, strokes by user id }.
@@ -235,8 +227,12 @@ export default function SetupScreen({ navigation, route }) {
     () => wizardSteps(kind, players.length, { showTeamsStep }),
     [kind, players.length, showTeamsStep],
   );
-  const step = Math.max(0, Math.min(rawStep, steps.length - 1));
-  const stepKey = steps[step];
+  // One Start at a time: a league Start waits on the network, and a second
+  // tap must not announce (or create) twice; Back is dead while it runs.
+  const wizard = useWizard({
+    steps, initial: initialStep, onFinish: startGame, onExit: () => navigation.goBack(),
+  });
+  const { step, stepKey } = wizard;
 
   // Whenever the player count makes the chosen scoring mode invalid, fall
   // back to a mode that is always valid for the current roster.
@@ -376,7 +372,7 @@ export default function SetupScreen({ navigation, route }) {
 
   async function removePlayer(id) {
     const player = players.find((p) => p.id === id);
-    const ok = await confirmDialog(
+    const ok = await confirmRemove(
       t('setup.screen.removePlayerTitle'),
       t(isGame ? 'setup.screen.removePlayerGame' : 'setup.screen.removePlayerTournament', {
         name: player?.name ?? t('setup.screen.thisPlayer'),
@@ -418,7 +414,8 @@ export default function SetupScreen({ navigation, route }) {
     // Setup-stage rounds carry no entered scores yet, but a course may have
     // been configured — still confirm so a stray tap doesn't wipe holes/tees.
     const hasCourse = !!(round?.courseName || '').trim();
-    const ok = await confirmDialog(
+    const ok = await confirmRemove(
+
       t('setup.screen.removeRoundTitle'),
       hasCourse
         ? t('setup.screen.removeRoundCourse', { n: index + 1, course: round.courseName })
@@ -494,18 +491,6 @@ export default function SetupScreen({ navigation, route }) {
       const msg = err?.message ?? t('setup.screen.shareError');
       if (Platform.OS === 'web') window.alert(msg);
       else Alert.alert(t('setup.screen.error'), msg);
-    }
-  }
-
-  // One Start at a time: a league Start waits on the network, and a second
-  // tap must not announce (or create) twice.
-  async function handleStart() {
-    if (startBusyRef.current) return;
-    startBusyRef.current = true;
-    try {
-      await startGame();
-    } finally {
-      startBusyRef.current = false;
     }
   }
 
@@ -768,23 +753,14 @@ export default function SetupScreen({ navigation, route }) {
 
   // ---- Wizard navigation -------------------------------------------------
 
-  function handleBack() {
-    // Step 0's back exits the screen entirely; later steps go back one step.
-    if (step === 0) navigation.goBack();
-    else setStep((p) => p - 1);
-  }
-
-  function handleNext() {
-    if (stepKey === 'review') handleStart();
-    else setStep((p) => Math.min(p + 1, steps.length - 1));
-  }
-
-  function goToStep(key) {
-    const idx = steps.indexOf(key);
-    if (idx >= 0) setStep(idx);
-  }
+  // Step 0's back exits the screen entirely; later steps go back one step.
+  // Next on Review starts the game (wizard.next → startGame).
+  const handleBack = wizard.back;
+  const handleNext = wizard.next;
+  const goToStep = wizard.goTo;
 
   const isLastStep = stepKey === 'review';
+
   const nextEnabled = isStepValid(stepKey, { players, rounds })
     && (!isLastStep || (canStart && !leagueChecking));
   const nextLabel = isLastStep
@@ -1394,6 +1370,7 @@ export default function SetupScreen({ navigation, route }) {
         onRequestClose={requestClosePostCreateInvite}
         onShare={sharePostCreateInvite}
       />
+      <ConfirmModal state={confirmState} onResult={resolveConfirm} s={confirmStyles} />
     </ScreenContainer>
   );
 }

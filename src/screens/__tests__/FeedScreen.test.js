@@ -754,4 +754,42 @@ describe('FeedScreen', () => {
       jest.useRealTimers();
     }
   });
+
+  test('a full load that resolves after a newer one is discarded (epoch guard)', async () => {
+    jest.useFakeTimers();
+    try {
+      const named = (key, tournamentName) => ({
+        ...result,
+        items: [{ ...result.items[0], key, tournamentName }],
+        roundStories: [],
+        hasMore: false,
+      });
+      let resolveFirstRemote;
+      buildFeed
+        .mockResolvedValueOnce(named('round:t1:r1', 'Weekend Match')) // cache base
+        .mockReturnValueOnce(new Promise((res) => { resolveFirstRemote = () => res(named('round:old:r1', 'Stale Remote')); }))
+        .mockResolvedValueOnce(named('round:new:r1', 'Rebuilt Match')); // debounced rebuild
+
+      const { findByText, queryByText } = render(wrap(<FeedScreen navigation={navigation} />));
+      expect(await findByText('Weekend Match')).toBeTruthy();
+
+      act(() => { mockTournamentChangeHandler(); });
+      await act(async () => {
+        jest.advanceTimersByTime(1000);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(await findByText('Rebuilt Match')).toBeTruthy();
+
+      await act(async () => {
+        resolveFirstRemote();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(queryByText('Stale Remote')).toBeNull();
+      expect(queryByText('Rebuilt Match')).toBeTruthy();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });

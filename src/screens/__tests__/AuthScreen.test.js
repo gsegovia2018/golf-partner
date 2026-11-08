@@ -65,6 +65,7 @@ describe('AuthScreen OAuth callbacks', () => {
     jest.spyOn(Alert, 'alert').mockImplementation(() => {});
     Linking.getInitialURL.mockResolvedValue('golf://auth?code=google-code');
     supabase.auth.exchangeCodeForSession.mockResolvedValue({ error: null });
+    require('../../hooks/useAuthSignIn').__resetOAuthCodesForTests?.();
   });
 
   afterEach(() => {
@@ -82,6 +83,19 @@ describe('AuthScreen OAuth callbacks', () => {
       'OAuth debug',
       expect.any(String),
     );
+  });
+
+  test('a remounted AuthScreen does not exchange the cold-start code again', async () => {
+    // getInitialURL keeps returning the launch URL for the whole app run, so
+    // every mount re-reads it; the one-time code must be claimed app-wide.
+    const first = render(wrap(<AuthScreen />));
+    await waitFor(() => expect(supabase.auth.exchangeCodeForSession).toHaveBeenCalledTimes(1));
+    first.unmount();
+
+    render(wrap(<AuthScreen />));
+    await waitFor(() => expect(Linking.getInitialURL).toHaveBeenCalledTimes(2));
+    await new Promise((r) => setImmediate(r));
+    expect(supabase.auth.exchangeCodeForSession).toHaveBeenCalledTimes(1);
   });
 
   test('ignores password-recovery deep links so it does not double-consume the PKCE code', async () => {

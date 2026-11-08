@@ -73,6 +73,7 @@ let mockCardState = {
 jest.mock('../../hooks/useRoundCards', () => ({
   useRoundCards: () => ({ state: mockCardState, actions: mockCardActions }),
   useSyncStatus: () => 'idle',
+  useGameSyncStatus: () => 'idle',
 }));
 
 jest.mock('../../engine/store/roundState', () => ({

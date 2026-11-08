@@ -14,7 +14,9 @@ function pendingToItem(e) {
     createdAt: e.enqueuedAt,
     url: e.localUri,
     thumbUrl: e.localUri,
-    status: e.status === 'failed' ? 'failed' : 'uploading',
+    // The queue's own status: 'pending' (waiting, or between retries),
+    // 'uploading' (in flight now) or 'failed' (retried on the next reconnect).
+    status: e.status,
   };
 }
 

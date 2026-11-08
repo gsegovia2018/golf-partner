@@ -261,7 +261,12 @@ export async function executeMutation(entry, localTournament) {
       // that null archived nothing — a game finished on nine holes stayed
       // active (2026-09-07). Same rule as round.setFinished below; the server
       // keeps the first non-null stamp either way, and null still reopens.
-      await repo.patchTournament(id, { finishedAt: m.finishedAt ?? null });
+      // A reopen carries its reopenedAt along: a props key like any other
+      // (patch_game_tournament merges it), so every phone sees the reopen.
+      await repo.patchTournament(id, {
+        finishedAt: m.finishedAt ?? null,
+        ...(m.finishedAt == null && m.reopenedAt ? { reopenedAt: m.reopenedAt } : {}),
+      });
       return NO_CONFLICT;
     }
 

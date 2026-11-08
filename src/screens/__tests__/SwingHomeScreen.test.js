@@ -21,6 +21,7 @@ jest.mock('../../store/swingStore', () => ({
   subscribeSwings: jest.fn(() => () => {}),
   getSwingsVersion: jest.fn(() => 0),
   getSwings: jest.fn(() => []),
+  isSwingRunning: jest.fn(() => false),
   getSwingProfile: jest.fn(() => ({ heightCm: null, handedness: 'right', asked: true })),
   hydrateSwings: jest.fn(() => Promise.resolve()),
   createSwing: jest.fn(),
@@ -64,6 +65,7 @@ function setup({ swings = [], availability = { supported: true }, profile } = {}
 beforeEach(() => {
   jest.clearAllMocks();
   store.getSwingProfile.mockReturnValue({ heightCm: null, handedness: 'right', asked: true });
+  store.isSwingRunning.mockImplementation(() => false);
   jest.spyOn(Alert, 'alert').mockImplementation(() => {});
 });
 
@@ -148,12 +150,23 @@ describe('SwingHomeScreen', () => {
   });
 
   test('a swing still being analysed or failed says so instead of a fault', () => {
+    store.isSwingRunning.mockImplementation((id) => id === 'p');
     const { getByText } = setup({
       swings: [sw('p', '2026-10-11T10:00:00.000Z', { status: 'pending', mainFault: null, counts: null, fps: null }),
         sw('e', '2026-10-10T10:00:00.000Z', { status: 'error', error: 'no_pose', mainFault: null, counts: null, fps: null })],
     });
     expect(getByText('Analysing')).toBeTruthy();
     expect(getByText('Could not analyse')).toBeTruthy();
+  });
+
+  test('a pending swing nobody is analysing (the app was closed, the screen left) says it stopped and opens into a new run', () => {
+    const { getByText, queryByText, getByLabelText, navigation } = setup({
+      swings: [sw('p', '2026-10-11T10:00:00.000Z', { status: 'pending', mainFault: null, counts: null, fps: null })],
+    });
+    expect(getByText(SWING_STRINGS.home.stopped)).toBeTruthy();
+    expect(queryByText('Analysing')).toBeNull();
+    fireEvent.press(getByLabelText(new RegExp(`^${SWING_STRINGS.home.stopped}, `)));
+    expect(navigation.navigate).toHaveBeenCalledWith('SwingResults', { swingId: 'p' });
   });
 
   test('tapping a row opens its results', () => {
@@ -209,6 +222,7 @@ describe('SwingHomeScreen', () => {
 
     test('review: a swing whose pass 2 is still running says Analysing and offers no Continue', () => {
       const running = sw('r', '2026-10-12T11:00:00.000Z', { status: 'pending', marked: { state: 'none', count: 0 } });
+      store.isSwingRunning.mockReturnValue(true);
       const { getByText, queryByText, getByLabelText, navigation } = setup({ swings: [running] });
       expect(getByText(SWING_STRINGS.home.analysing)).toBeTruthy();
       expect(queryByText(/Continue/)).toBeNull();

@@ -23,6 +23,7 @@ import { captureException } from '../../lib/errorReporting';
 import { getDeviceAuthorId, initDeviceAuthorId } from '../../store/deviceId';
 import { applyRound, dropRound, knownRounds } from './roundState';
 import { getCardStorage } from './storage';
+import { deriveSyncStatus, SYNC_STATUS } from './syncStatus';
 
 const CARDS_TABLE = 'scorer_cards';
 const RESOLUTIONS_TABLE = 'score_resolutions';
@@ -37,15 +38,19 @@ const LIVE_BACKOFF_CAP_MS = 30000;
 // with 23503, and one published before the tournaments row exists is rejected
 // by RLS with 42501. Neither is a fault the scorer can act on and both clear
 // themselves once the setup queue drains, so the sync sheet stays quiet for
-// this long before it calls it an error.
+// BLOCKED_GRACE_MS before it calls it an error (syncStatus.js).
 const BLOCKED_BY_SETUP_CODES = new Set(['23503', '42501']);
-const BLOCKED_GRACE_MS = 5 * 60 * 1000;
 
 const isBlockedBySetup = (error) => BLOCKED_BY_SETUP_CODES.has(String(error?.code ?? ''));
 
 let _client = supabase;
 
 let _pushInFlight = null;
+// A pushAll that arrived while one was in flight. That push listed the pending
+// tournaments when it started, so a tournament published into mid-push is not
+// in its list; it runs a follow-up pass before resolving (same idea as
+// syncWorker's `_kickedMidDrain`).
+let _pushAgain = false;
 let _lastError = null;
 
 // Per tournament, because a tournament that cannot push must not slow down or
@@ -53,24 +58,31 @@ let _lastError = null;
 // retry at the 60 s cap as soon as one game was stuck, and a shared last-error
 // showed one game's failure on all of them.
 //
-//   tid -> { attempts, lastError, failed, remaining, blockedSince, timer }
+//   tid -> { attempts, lastError, failed, remaining, blockedSince, pullFailed, timer }
 //
 // `blockedSince` is the moment this tournament FIRST failed with nothing but
 // blocked-by-setup errors, and is cleared by any other failure or by success.
+// `pullFailed` is the last pull of this tournament failing; the next pull that
+// succeeds clears it, and so does leaving the game (closeLive).
 const _tidState = new Map();
 const _pushInFlightByTid = new Map();
 
 function tidState(tid) {
   let rec = _tidState.get(tid);
   if (!rec) {
-    rec = { attempts: 0, lastError: null, failed: false, remaining: false, blockedSince: null, timer: null };
+    rec = {
+      attempts: 0, lastError: null, failed: false, remaining: false, blockedSince: null, pullFailed: false, timer: null,
+    };
     _tidState.set(tid, rec);
   }
   return rec;
 }
 
-let _status = 'idle';
+// Derived only (refreshStatus), never assigned anywhere else.
+let _status = SYNC_STATUS.IDLE;
+let _statusByTid = new Map();
 const _statusSubs = new Set();
+const _tidStatusSubs = new Map(); // tid -> Set<cb>
 const _syncedSubs = new Set();
 
 let _started = false;
@@ -82,23 +94,40 @@ let _liveAttempts = 0;
 let _liveTimer = null;
 
 // --- status -----------------------------------------------------------------
+// The machine itself is syncStatus.js; this section only feeds it the facts
+// and tells subscribers when its answer changed.
 
-function setStatus(next) {
-  if (_status === next) return;
-  _status = next;
-  for (const cb of [..._statusSubs]) {
-    try { cb(_status); } catch { /* one bad subscriber must not stop the rest */ }
+function notify(subs, value) {
+  for (const cb of [...subs]) {
+    try { cb(value); } catch { /* one bad subscriber must not stop the rest */ }
   }
 }
 
-/** 'idle' | 'pending' | 'syncing' | 'error' */
-export function getSyncStatus() {
-  return _status;
+/**
+ * 'idle' | 'pending' | 'syncing' | 'error'. With a `tid`, THAT tournament's
+ * status — what a screen showing one game wants; without one, the app-wide one.
+ */
+export function getSyncStatus(tid) {
+  if (tid == null) return _status;
+  return _statusByTid.get(tid) ?? SYNC_STATUS.IDLE;
 }
 
-export function subscribeSyncStatus(cb) {
-  _statusSubs.add(cb);
-  return () => _statusSubs.delete(cb);
+/** `cb(status)` on every change — of one tournament's status, given a `tid`. */
+export function subscribeSyncStatus(cb, tid) {
+  if (tid == null) {
+    _statusSubs.add(cb);
+    return () => _statusSubs.delete(cb);
+  }
+  let subs = _tidStatusSubs.get(tid);
+  if (!subs) {
+    subs = new Set();
+    _tidStatusSubs.set(tid, subs);
+  }
+  subs.add(cb);
+  return () => {
+    subs.delete(cb);
+    if (!subs.size && _tidStatusSubs.get(tid) === subs) _tidStatusSubs.delete(tid);
+  };
 }
 
 /**
@@ -122,33 +151,33 @@ function noteError(error, context = {}) {
   captureException(error, { scope: 'cards.replicator', ...context });
 }
 
-/** Status is derived, never assigned: it is whatever the per-tid records say. */
-function computeStatus(now = Date.now()) {
-  let error = false;
-  let waiting = false;
-  let pending = false;
-  for (const rec of _tidState.values()) {
-    if (rec.failed) {
-      pending = true;
-      if (rec.blockedSince != null && now - rec.blockedSince < BLOCKED_GRACE_MS) waiting = true;
-      else error = true;
-    } else if (rec.remaining) {
-      pending = true;
-    }
-  }
-  if (error) return 'error';
-  // Still failing, but only on setup that has not landed yet: keep calling it
-  // syncing until the grace window is up. Re-evaluated on every retry, so the
-  // flip to 'error' happens within one backoff tick of the threshold.
-  if (waiting) return 'syncing';
-  return pending ? 'pending' : 'idle';
+/** Forget a record that has nothing left to say (and no retry pending). */
+function settleRec(tid) {
+  const rec = _tidState.get(tid);
+  if (rec && !rec.failed && !rec.remaining && !rec.pullFailed && !rec.timer) _tidState.delete(tid);
 }
 
+/** Re-derive every status from the records; call after any fact changes. */
 function refreshStatus() {
   let anyFailing = false;
-  for (const rec of _tidState.values()) if (rec.failed) { anyFailing = true; break; }
+  for (const rec of _tidState.values()) if (rec.failed || rec.pullFailed) { anyFailing = true; break; }
   if (!anyFailing) _lastError = null;
-  setStatus(computeStatus());
+
+  const { status, byTid } = deriveSyncStatus({
+    records: _tidState,
+    inFlight: _pushInFlightByTid.keys(),
+    online: isOnline(),
+  });
+  const before = _statusByTid;
+  _statusByTid = byTid;
+  for (const [tid, subs] of _tidStatusSubs) {
+    const next = byTid.get(tid) ?? SYNC_STATUS.IDLE;
+    if ((before.get(tid) ?? SYNC_STATUS.IDLE) !== next) notify(subs, next);
+  }
+  if (_status !== status) {
+    _status = status;
+    notify(_statusSubs, _status);
+  }
 }
 
 /** Emitted after a reconnect has pushed and pulled — the screen's cue to
@@ -356,12 +385,18 @@ function pushTid(tid) {
   const run = (async () => {
     const rec = tidState(tid);
     let res;
-    try {
-      res = await pushTournament(tid);
-    } catch (e) {
-      noteError(e, { tid });
-      res = { failed: true, remaining: true, blocked: false };
-    }
+    // `remaining` without `failed` means a newer version was written while
+    // its upsert was in flight (see pushCards). Nothing else would ever send
+    // it — the publish that wrote it joined THIS push — so go round again
+    // before settling, and a caller awaiting this push gets the newer card.
+    do {
+      try {
+        res = await pushTournament(tid);
+      } catch (e) {
+        noteError(e, { tid });
+        res = { failed: true, remaining: true, blocked: false };
+      }
+    } while (res.remaining && !res.failed);
     rec.failed = res.failed;
     rec.remaining = res.remaining;
     if (res.failed) {
@@ -371,13 +406,17 @@ function pushTid(tid) {
       clearRetry(rec);
       rec.attempts = 0;
       rec.blockedSince = null;
-      rec.lastError = null;
-      if (!res.remaining) _tidState.delete(tid);
+      if (!rec.pullFailed) rec.lastError = null;
+      settleRec(tid);
     }
     return res;
-  })().finally(() => { _pushInFlightByTid.delete(tid); });
+  })().finally(() => {
+    _pushInFlightByTid.delete(tid);
+    refreshStatus();
+  });
 
   _pushInFlightByTid.set(tid, run);
+  refreshStatus();
   return run;
 }
 
@@ -387,30 +426,47 @@ function pushTid(tid) {
  * cached. Concurrent calls coalesce into the in-flight promise (S11).
  */
 export function pushAll() {
-  if (_pushInFlight) return _pushInFlight;
+  if (_pushInFlight) {
+    _pushAgain = true;
+    return _pushInFlight;
+  }
   _pushInFlight = (async () => {
-    await initDeviceAuthorId();
-    const store = getCardStorage();
-    const tids = await store.listPendingTids();
-    if (tids.length === 0) {
-      refreshStatus();
-      return { pushed: 0, failed: false };
+    let res = await pushPass();
+    while (_pushAgain) {
+      _pushAgain = false;
+      res = await pushPass({ again: true });
     }
-
-    setStatus('syncing');
-    let anyFailed = false;
-    let anyRemaining = false;
-    // One tournament's failure must not hold up another's, nor borrow its
-    // backoff: each settles its own retry inside pushTid (S14).
-    for (const tid of tids) {
-      const res = await pushTid(tid);
-      anyFailed = anyFailed || res.failed;
-      anyRemaining = anyRemaining || res.remaining;
-    }
-    refreshStatus();
-    return { failed: anyFailed, remaining: anyRemaining };
+    return res;
   })().finally(() => { _pushInFlight = null; });
   return _pushInFlight;
+}
+
+// `again`: a follow-up pass for whatever was published mid-push. A tournament
+// that failed and is waiting on its own backoff timer is left to that timer —
+// it sends the whole card, newer holes included, and a burst of publishes
+// must not turn into a burst of retries against a failing server.
+async function pushPass({ again = false } = {}) {
+  await initDeviceAuthorId();
+  const store = getCardStorage();
+  const pendingTids = await store.listPendingTids();
+  const tids = pendingTids.filter((tid) => !(again && _tidState.get(tid)?.timer));
+  if (tids.length === 0) {
+    refreshStatus();
+    return { pushed: 0, failed: pendingTids.length > 0, remaining: pendingTids.length > 0 };
+  }
+
+  // A tournament left to its timer is still failing, and still unsent.
+  let anyFailed = tids.length < pendingTids.length;
+  let anyRemaining = anyFailed;
+  // One tournament's failure must not hold up another's, nor borrow its
+  // backoff: each settles its own retry inside pushTid (S14).
+  for (const tid of tids) {
+    const res = await pushTid(tid);
+    anyFailed = anyFailed || res.failed;
+    anyRemaining = anyRemaining || res.remaining;
+  }
+  refreshStatus();
+  return { failed: anyFailed, remaining: anyRemaining };
 }
 
 function clearRetry(rec) {
@@ -429,14 +485,19 @@ function scheduleRetry(tid, blocked = false) {
   rec.attempts += 1;
   rec.timer = setTimeout(() => {
     rec.timer = null;
-    pushTid(tid).then(refreshStatus, refreshStatus);
+    pushTid(tid);
   }, PUSH_BACKOFF_MS[idx]);
 }
 
-/** Push now if there is a connection, otherwise just say so. */
-export function schedulePush() {
+/**
+ * Push now if there is a connection, otherwise just say so. `tid`: the
+ * tournament an action just wrote a pending row for, so its status reads
+ * pending before (or without) any push.
+ */
+export function schedulePush(tid) {
+  if (tid != null) tidState(tid).remaining = true;
   if (isOnline()) return pushAll();
-  setStatus('pending');
+  refreshStatus();
   return Promise.resolve({ failed: false, remaining: true });
 }
 
@@ -564,17 +625,24 @@ export async function pull(tid, roundId = null) {
     return q;
   };
 
+  // A failed read stays on the tournament's record, so the next status refresh
+  // (a push landing, say) cannot quietly paint it idle again.
+  const failPull = (error, table) => {
+    noteError(error, { table, tid });
+    tidState(tid).pullFailed = true;
+    refreshStatus();
+    return false;
+  };
   const cards = await read(CARDS_TABLE);
-  if (cards?.error) {
-    noteError(cards.error, { table: CARDS_TABLE, tid });
-    setStatus('error');
-    return false;
-  }
+  if (cards?.error) return failPull(cards.error, CARDS_TABLE);
   const resolutions = await read(RESOLUTIONS_TABLE);
-  if (resolutions?.error) {
-    noteError(resolutions.error, { table: RESOLUTIONS_TABLE, tid });
-    setStatus('error');
-    return false;
+  if (resolutions?.error) return failPull(resolutions.error, RESOLUTIONS_TABLE);
+  const rec = _tidState.get(tid);
+  if (rec?.pullFailed) {
+    rec.pullFailed = false;
+    if (!rec.failed) rec.lastError = null;
+    settleRec(tid);
+    refreshStatus();
   }
 
   await applyRows(tid, cards?.data ?? [], resolutions?.data ?? [], { stampPull: true });
@@ -644,6 +712,17 @@ export function closeLive() {
   if (_channel) _client.removeChannel?.(_channel);
   _channel = null;
   _liveTid = null;
+  // A failed pull speaks for the game on screen; once nobody is looking at
+  // it, it must not hold the app-wide status at error.
+  let cleared = false;
+  for (const [tid, rec] of [..._tidState]) {
+    if (!rec.pullFailed) continue;
+    rec.pullFailed = false;
+    if (!rec.failed) rec.lastError = null;
+    settleRec(tid);
+    cleared = true;
+  }
+  if (cleared) refreshStatus();
 }
 
 export function getLiveTid() {
@@ -667,6 +746,7 @@ export function startReplication() {
   if (_started) return;
   _started = true;
   _unsubConnectivity = subscribeConnectivity((online) => {
+    refreshStatus();
     if (online) reconnect().catch(() => {});
   });
 }
@@ -688,11 +768,14 @@ export function _setReplicatorClientForTests(client) {
 export function _resetReplicatorForTests() {
   stopReplication();
   _pushInFlight = null;
+  _pushAgain = false;
   _pushInFlightByTid.clear();
   _tidState.clear();
   _lastError = null;
-  _status = 'idle';
+  _status = SYNC_STATUS.IDLE;
+  _statusByTid = new Map();
   _statusSubs.clear();
+  _tidStatusSubs.clear();
   _syncedSubs.clear();
   _client = supabase;
   _roundExists = defaultRoundExists;

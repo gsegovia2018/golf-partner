@@ -3,6 +3,10 @@ import {
   calcPlayingHandicap, calcExtraShots, calcStablefordPoints, holeCountOf, totalParFromHoles,
 } from './scoring';
 import { isRatedTee, netDoubleBogeyCap, scoreDifferential } from './handicapIndex';
+import { CARD_STATUS, isLive, isMissed, needsApproval } from './leagueCardPhase';
+
+// The card lifecycle lives in leagueCardPhase.js; these stay importable from here.
+export { isMissed, needsApproval };
 
 const MADRID = 'Europe/Madrid';
 
@@ -71,7 +75,7 @@ export function madridDay(dateOrIso) {
 const MONTH_TAKING_VOIDS = ['admin', 'withdrawn_after_play'];
 export function takesMonth(card) {
   if (!card) return false;
-  return card.status !== 'void' || MONTH_TAKING_VOIDS.includes(card.voidKind);
+  return card.status !== CARD_STATUS.VOID || MONTH_TAKING_VOIDS.includes(card.voidKind);
 }
 
 // One card per member per month (see takesMonth). A card's `month` may be
@@ -96,8 +100,6 @@ export const POST_WINDOW_HOURS = 8;
 export const REMINDER_LEAD_HOURS = 2;
 const HOUR_MS = 3600000;
 
-const LIVE = ['announced', 'playing'];
-
 // The post deadline for a tee time (Date), or null for no/invalid tee time.
 export function postByFor(teeTime) {
   if (teeTime == null) return null;
@@ -105,25 +107,10 @@ export function postByFor(teeTime) {
   return Number.isNaN(t) ? null : new Date(t + POST_WINDOW_HOURS * HOUR_MS);
 }
 
-// Not posted in time: swept to 'missed', or still live past its deadline (the
-// server sweep runs every 15 minutes, so the client doesn't wait for it).
-export function isMissed(card, now = new Date()) {
-  if (card?.status === 'missed') return true;
-  if (!LIVE.includes(card?.status) || !card.postBy) return false;
-  return new Date(now).getTime() >= new Date(card.postBy).getTime();
-}
-
-// An unannounced card, or one whose tee was entered by hand (not found in the
-// course library, teeVerified false), scores nothing until an admin approves it.
-export function needsApproval(card) {
-  return (!!card?.notAnnounced || card?.teeVerified === false) && !card.approvedAt
-    && (card.status === 'submitted' || card.status === 'confirmed');
-}
-
 // The countdown on a live card: { postBy: Date, msLeft, urgent } (urgent under
 // 2 hours); null with no deadline or once the card isn't live.
 export function deadlineInfo(card, now = new Date()) {
-  if (!card?.postBy || !LIVE.includes(card.status)) return null;
+  if (!card?.postBy || !isLive(card)) return null;
   const postBy = new Date(card.postBy);
   if (Number.isNaN(postBy.getTime())) return null;
   const msLeft = postBy.getTime() - new Date(now).getTime();
@@ -196,7 +183,7 @@ export function postOpensLater(card, now = new Date()) {
 // R9: the owner may withdraw a live card before its tee time (off-app) or
 // before its first shot (app).
 export function canWithdraw(card, now = new Date()) {
-  if (!LIVE.includes(card?.status)) return false;
+  if (!isLive(card)) return false;
   if (card.source === 'offapp') return !!card.teeTime && ms(now) < ms(card.teeTime);
   return card.firstShotAt == null;
 }
@@ -204,7 +191,7 @@ export function canWithdraw(card, now = new Date()) {
 // R6: an app card with no first shot is withdrawn 24 h after Start; null once
 // it has one (or for any other card).
 export function autoWithdrawAt(card) {
-  if (card?.source !== 'app' || !LIVE.includes(card.status) || card.firstShotAt != null || card.postBy) return null;
+  if (card?.source !== 'app' || !isLive(card) || card.firstShotAt != null || card.postBy) return null;
   return plusHours(card.announcedAt, AUTO_WITHDRAW_HOURS);
 }
 

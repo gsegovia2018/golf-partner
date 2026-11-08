@@ -4,7 +4,36 @@ import {
   shouldOfferPostCreateEditorInvite,
   initialStepIndex,
   setupPrefillState,
+  clampStepIndex,
+  wizardMove,
 } from '../setupWizard';
+
+describe('wizardMove', () => {
+  const steps = ['a', 'b', 'c'];
+  test('clampStepIndex keeps the index inside the list', () => {
+    expect(clampStepIndex(-1, 3)).toBe(0);
+    expect(clampStepIndex(5, 3)).toBe(2);
+    expect(clampStepIndex(1, 3)).toBe(1);
+  });
+  test('next moves forward and finishes on the last step', () => {
+    expect(wizardMove(0, steps, { type: 'next' })).toEqual({ index: 1 });
+    expect(wizardMove(2, steps, { type: 'next' })).toEqual({ index: 2, finish: true });
+  });
+  test('back moves backward and exits from the first step', () => {
+    expect(wizardMove(2, steps, { type: 'back' })).toEqual({ index: 1 });
+    expect(wizardMove(0, steps, { type: 'back' })).toEqual({ index: 0, exit: true });
+  });
+  test('back from a stale index past the list goes back one VISIBLE step', () => {
+    expect(wizardMove(4, steps, { type: 'back' })).toEqual({ index: 1 });
+  });
+  test('goTo a known key jumps, an unknown key stays', () => {
+    expect(wizardMove(2, steps, { type: 'goTo', key: 'a' })).toEqual({ index: 0 });
+    expect(wizardMove(1, steps, { type: 'goTo', key: 'zz' })).toEqual({ index: 1 });
+  });
+  test('an unknown move stays on the clamped step', () => {
+    expect(wizardMove(9, steps, { type: 'jump' })).toEqual({ index: 2 });
+  });
+});
 
 describe('wizardSteps', () => {
   test('solo game omits the scoring step', () => {

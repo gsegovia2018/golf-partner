@@ -2,6 +2,8 @@
 // of the next one (Europe/Madrid), so for those days the board still owes the
 // cards of that month that are not final. Pure helpers, no I/O. Plan:
 // docs/superpowers/plans/2026-10-13-league-review-followups.md (R9-R12, R15b).
+import { isActiveAdmin, isOnBoard } from './leagueMembership';
+import { isLive, isVoid } from './leagueCardPhase';
 import {
   isMissed, needsApproval, isMonthClosed, monthClosesAt, resubmitBy,
 } from './leagueRules';
@@ -28,8 +30,8 @@ export function previousMonthKey(monthKey) {
 //   check                 an off-app card with its photo, waiting for the check
 //   approval              waiting for an admin (not announced, or hand-entered tee)
 export function pendingState(card, now = new Date()) {
-  if (!card || card.status === 'void' || isMissed(card, now)) return null;
-  if (card.status === 'announced' || card.status === 'playing') return card.status;
+  if (!card || isVoid(card) || isMissed(card, now)) return null;
+  if (isLive(card)) return card.status;
   if (card.status === 'confirmed') return needsApproval(card) ? 'approval' : null;
   if (card.status !== 'submitted') return null;
   if (card.returnedAt) return 'returned';
@@ -63,8 +65,8 @@ export function graceMonth(snapshot, now = new Date(), meId = null) {
   const monthKey = previousMonthKey(currentMonthKey(now));
   if (isMonthClosed(monthKey, now)) return null;
   const members = snapshot.members ?? [];
-  const active = new Set(members.filter((m) => !m.leftAt).map((m) => m.userId));
-  const isAdmin = members.some((m) => m.userId === meId && !m.leftAt && m.role === 'admin');
+  const active = new Set(members.filter(isOnBoard).map((m) => m.userId));
+  const isAdmin = members.some((m) => m.userId === meId && isActiveAdmin(m));
 
   const pending = [];
   for (const card of snapshot.cardsByMonth?.[monthKey] ?? []) {
@@ -81,7 +83,7 @@ export function graceMonth(snapshot, now = new Date(), meId = null) {
 
   const mine = pending.find((p) => p.isMe) ?? null;
   // R10: an admin approves their own card only when no other admin exists.
-  const otherAdmin = members.some((m) => m.userId !== meId && !m.leftAt && m.role === 'admin');
+  const otherAdmin = members.some((m) => m.userId !== meId && isActiveAdmin(m));
   const toApprove = isAdmin ? pending.filter((p) => needsApproval(p.card) && (!p.isMe || !otherAdmin)) : [];
   const shown = new Set(toApprove);
   const pendingOthersCount = pending.filter((p) => !p.isMe && !shown.has(p)).length;

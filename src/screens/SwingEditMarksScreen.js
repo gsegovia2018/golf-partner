@@ -484,7 +484,7 @@ export function SwingMarkCanvas({
       passStateNow.current = passState;
       return true;
     } catch {
-      setToast(T.saveFailed);
+      if (alive.current) setToast(T.saveFailed); // queued saves outlive the screen
       return false;
     }
   };
@@ -499,7 +499,7 @@ export function SwingMarkCanvas({
   /** A save the next screen depends on: wait for it, with the buttons off meanwhile. */
   const persistNow = async (next, passState) => {
     setSaving(true);
-    try { return await persist(next, passState); } finally { setSaving(false); }
+    try { return await persist(next, passState); } finally { if (alive.current) setSaving(false); }
   };
 
   // --- moving between positions --------------------------------------------------------------------

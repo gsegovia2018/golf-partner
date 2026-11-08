@@ -62,6 +62,8 @@ export function previewRect(container, mode) {
 //         ↘ blocked ('update' | 'permission' | 'no_camera')
 // The camera is mounted only in live/starting/recording/stopping: the review step plays the
 // take back with the camera closed, and nothing is decoded before Analyse.
+// Native answers (a take, a rejection, an interruption) count only while a take is being made
+// (starting/recording/stopping); arriving later they are ignored, so review keeps its take.
 
 export const initialCaptureState = {
   phase: 'loading',
@@ -73,6 +75,8 @@ export const initialCaptureState = {
   error: null,
   cameraKey: 0,
 };
+
+const TAKING = ['starting', 'recording', 'stopping'];
 
 export function captureReducer(state, action) {
   switch (action.type) {
@@ -96,13 +100,15 @@ export function captureReducer(state, action) {
     case 'stop':
       return state.phase === 'recording' ? { ...state, phase: 'stopping' } : state;
     case 'stopped':
+      if (state.phase !== 'recording' && state.phase !== 'stopping') return state;
       return { ...state, phase: 'review', take: action.take, ready: false };
     case 'failed':
+      if (!TAKING.includes(state.phase)) return state;
       // A failed start/stop leaves no take behind. When the camera itself failed meanwhile, its
       // error (with Retry) wins over the start/stop rejection that follows it.
       return {
         ...state,
-        phase: state.phase === 'blocked' ? 'blocked' : 'live',
+        phase: 'live',
         error: state.error === 'camera' ? 'camera' : action.error ?? 'failed',
       };
     case 'closed':
@@ -112,8 +118,11 @@ export function captureReducer(state, action) {
       // Remount the native view on retry (a fresh session).
       return { ...state, phase: state.phase === 'review' ? 'review' : 'live', ready: false, error: 'camera' };
     case 'retryCamera':
+      if (state.error !== 'camera') return state;
+      if (state.phase === 'review') return { ...state, error: null }; // the camera reopens on Retake
       return { ...state, phase: 'live', ready: false, error: null, cameraKey: state.cameraKey + 1 };
     case 'interrupted':
+      if (!TAKING.includes(state.phase)) return state;
       return { ...state, phase: 'live', ready: false, error: 'interrupted' };
     case 'retake':
       return { ...state, phase: 'live', take: null, ready: false, error: null, cameraKey: state.cameraKey + 1 };

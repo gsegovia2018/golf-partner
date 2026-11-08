@@ -38,15 +38,14 @@ export function everyoneFinishedAt(tournament, round) {
 
 // A round's finalization instant, in ms — or null when nothing stamped it.
 //   1. round.finishedAt — stamped once by the Scorecard's finish action
-//      (mutation `round.setFinished`, first-write-wins).
+//      (mutation `round.setFinished`, first-write-wins) — or every account
+//      player's Finish tap (roundEndStamp).
 //   2. tournament.finishedAt + roundIndex — the archive stamp, covering
 //      rounds finished before (1) existed. Every round of an archived
 //      tournament shares it, so roundIndex keeps them in play order.
 export function roundFinalizedAt(tournament, round, roundIndex = 0) {
-  const roundFinished = parseFinishedAt(round?.finishedAt);
-  if (roundFinished != null) return roundFinished;
-  const everyone = everyoneFinishedAt(tournament, round);
-  if (everyone != null) return everyone;
+  const end = roundEndStamp(tournament, round);
+  if (end && end.signal !== END_SIGNAL.ARCHIVED) return end.at;
   const tournamentFinished = parseFinishedAt(tournament?.finishedAt);
   if (tournamentFinished != null) return tournamentFinished + roundIndex;
   return null;
@@ -72,14 +71,31 @@ export function roundStartedAt(round) {
   return parseFinishedAt(round?.startedAt);
 }
 
-// When this round ENDED, for durations: the round's own stamp, else — for a
-// game, which IS its one round — the archive stamp. A tournament's archive
-// stamp says nothing about when round 2 of 4 ended, so it is not used there.
-export function roundEndedAt(tournament, round) {
+// Which stamp ENDED a round, and when: { signal, at } — or null while none
+// has. First match wins:
+//   roundStamp        round.finishedAt (first write wins)
+//   everyoneFinished  every account player's Finish tap (everyoneFinishedAt)
+//   archived          a game's archive stamp: a game IS its one round. A
+//                     tournament's archive stamp says nothing about when
+//                     round 2 of 4 ended, so it never answers here.
+// gamePhase.js builds the round / game lifecycle on top of this.
+export const END_SIGNAL = Object.freeze({
+  ROUND_STAMP: 'roundStamp',
+  EVERYONE_FINISHED: 'everyoneFinished',
+  ARCHIVED: 'archived',
+});
+
+export function roundEndStamp(tournament, round) {
   const roundFinished = parseFinishedAt(round?.finishedAt);
-  if (roundFinished != null) return roundFinished;
+  if (roundFinished != null) return { signal: END_SIGNAL.ROUND_STAMP, at: roundFinished };
   const everyone = everyoneFinishedAt(tournament, round);
-  if (everyone != null) return everyone;
-  if (tournament?.kind === 'game') return parseFinishedAt(tournament.finishedAt);
+  if (everyone != null) return { signal: END_SIGNAL.EVERYONE_FINISHED, at: everyone };
+  const archived = tournament?.kind === 'game' ? parseFinishedAt(tournament.finishedAt) : null;
+  if (archived != null) return { signal: END_SIGNAL.ARCHIVED, at: archived };
   return null;
+}
+
+// When this round ENDED, for durations — the instant of roundEndStamp.
+export function roundEndedAt(tournament, round) {
+  return roundEndStamp(tournament, round)?.at ?? null;
 }

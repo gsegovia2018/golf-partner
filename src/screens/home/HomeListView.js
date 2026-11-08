@@ -18,6 +18,7 @@ import { getSwings } from '../../store/swingStore';
 import { SWING_STRINGS } from '../../swing/strings';
 import { setActiveTournament, isRoundComplete, isTournamentFinished } from '../../store/tournamentStore';
 import { roundScoringMode } from '../../store/scoring';
+import { gamePhase, isFinished } from '../../store/gamePhase';
 import { useTabBarScroll, useTabBarClearance } from '../../navigation/tabBarChrome';
 import { openLiveScorecard } from '../../navigation/openScorecard';
 import { useT, formatDate } from '../../i18n';
@@ -59,7 +60,9 @@ export default function HomeListView({
     const isGameKind = t.kind === 'game';
     const played = rounds.filter((r) => isRoundComplete(r, players)).length;
     const totalRounds = rounds.length;
-    const isActive = totalRounds > 0 && played < totalRounds;
+    // The badge reads the one definition of finished (store/gamePhase): a
+    // reopened, fully scored game is active again; a Finish stamp ends it.
+    const isActive = totalRounds > 0 && !isFinished(gamePhase(t));
     const courseName = isGameKind ? (rounds[0]?.courseName ?? '') : null;
     const metaText = players.length > 0
       ? players.map((p) => p.name.split(' ')[0]).join(' · ')

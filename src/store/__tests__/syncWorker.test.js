@@ -747,6 +747,25 @@ describe('syncNow', () => {
     expect(executeMutation.mock.calls.map((c) => c[0].id)).toEqual(['e1', 'e2']);
     expect(_setSyncStatus).toHaveBeenLastCalledWith('idle');
   });
+
+  it('a pass that dropped a write ends in error, not idle; the next clean pass clears it', async () => {
+    // The queue empties because the write was DROPPED, not because it landed.
+    // Calling that 'idle' would tell the user everything is saved.
+    readLocal.mockResolvedValue(localBlob);
+    fetchTournament.mockResolvedValue(null);
+    const e1 = { id: 'e1', tournamentId: 't1', mutation: { type: 'tournament.addPlayer' } };
+    executeMutation.mockRejectedValueOnce({ code: '23505', message: 'duplicate key' });
+    syncQueue.all
+      .mockResolvedValueOnce([e1]) // snapshot
+      .mockResolvedValueOnce([]); // remaining: empty, because e1 was dropped
+
+    await syncNow();
+    expect(recordSyncFailure).toHaveBeenCalled();
+    expect(_setSyncStatus).toHaveBeenLastCalledWith('error');
+
+    await syncNow(); // nothing queued, nothing dropped
+    expect(_setSyncStatus).toHaveBeenLastCalledWith('idle');
+  });
 });
 
 describe('syncSettled', () => {

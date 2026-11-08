@@ -365,10 +365,13 @@ export default function FeedScreen({ navigation }) {
   }, []);
 
   const load = useCallback(async (isRefresh) => {
-    // A fresh full rebuild supersedes any in-flight paginated page fetch:
-    // bump the epoch so a slow loadMore that resolves after this rebuild
-    // discards its (now stale) result instead of clobbering the list.
+    // A fresh full rebuild supersedes any in-flight paginated page fetch AND
+    // any older full load: bump the epoch so a slow loadMore or an earlier
+    // load that resolves after this one discards its (now stale) result
+    // instead of clobbering the list.
     loadEpochRef.current += 1;
+    const epoch = loadEpochRef.current;
+    const stale = () => loadEpochRef.current !== epoch;
     // Captured before any state mutation below — distinguishes "first ever
     // load" (must be a fully fresh fetch) from "refocusing a screen that's
     // already shown a feed" (safe to reuse the last build's ingredients when
@@ -386,6 +389,7 @@ export default function FeedScreen({ navigation }) {
         const snapshotStart = Date.now();
         const snapshot = await loadFeedSnapshot(userId);
         feedMark('snapshot', snapshotStart);
+        if (stale()) return;
         // Only a device copy with rounds lifts the skeleton: stories alone
         // painted "nothing here yet" under the rail until the remote build.
         if (snapshot?.items?.length > 0) {
@@ -400,6 +404,7 @@ export default function FeedScreen({ navigation }) {
             limit: FEED_PAGE_SIZE,
           });
           feedMark('cache base', cachedStart);
+          if (stale()) return;
           if ((cachedResult.items?.length ?? 0) > 0) {
             applyFeedResult(cachedResult, { hydrating: true });
             setLoading(false);
@@ -421,17 +426,23 @@ export default function FeedScreen({ navigation }) {
         useCache: !isRefresh && isRefocus,
       });
       feedMark('remote full', remoteStart);
+      if (stale()) return;
       applyFeedResult(result);
     } catch {
+      if (stale()) return;
       // buildFeed is defensive and rarely throws; treat a throw as an error
       // state rather than silently showing an empty feed.
       if (!loadedOnceRef.current) setItems([]);
       if (!loadedOnceRef.current) setRoundStories([]);
       setStatus('error');
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      // A superseded load leaves the spinners to the load that replaced it.
+      if (!stale()) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
+
   }, [applyFeedResult, userId]);
 
   const loadMore = useCallback(async () => {

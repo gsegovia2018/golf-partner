@@ -1,3 +1,4 @@
+import { isPosted } from '../store/leagueCardPhase';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, ScrollView, ActivityIndicator,
@@ -25,6 +26,8 @@ import { UNRATED_TEE_PROBLEM } from '../store/leagueOffApp';
 import { leagueCardsOf } from '../store/leagueSetup';
 import { useT, tr } from '../i18n';
 import { leagueErrorText } from '../lib/leagueErrorText';
+import useAsyncAction from '../hooks/useAsyncAction';
+import { VALIDATE_PHASE, RESUBMIT_REASONS, leagueValidatePhase } from './leagueValidatePhase';
 
 // Catalogue keys for confirm_league_card_by_partner's refusals.
 export const PARTNER_REASONS = {
@@ -41,8 +44,6 @@ function defaultPick(candidates) {
   return [...candidates].sort((a, b) => b.marked - a.marked)[0].userId;
 }
 
-// A refusal that sends the player to Check again instead of asking a marker.
-const RESUBMIT_REASONS = ['not_settled', 'snapshot_mismatch'];
 
 // Server first (game_scores are what the partner check reads), local copy
 // when offline so the card can still be looked at.
@@ -69,7 +70,12 @@ export default function LeagueValidateScreen({ navigation, route }) {
 
   const [tournament, setTournament] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
+  // Submit, the partner check, Ask, Remind and Ask someone else are one
+  // action at a time: a ref-guarded runner, so the reopened card's automatic
+  // check can't overlap a tap either.
+  const action = useAsyncAction((work) => work());
+  const runAction = action.run;
+  const busy = action.busy;
   const [error, setError] = useState(null);
   // null (not submitted yet) | { confirmed, reason, partnerName, settled }
   const [result, setResult] = useState(null);
@@ -107,13 +113,21 @@ export default function LeagueValidateScreen({ navigation, route }) {
   const medal = isMedalFormat(format);
 
   const load = useCallback(async () => {
-    const loaded = await loadTournament(tournamentId);
-    setTournament(loaded);
-    setLoading(false);
-    return loaded;
+    try {
+      const loaded = await loadTournament(tournamentId);
+      setTournament(loaded);
+      return loaded;
+    } finally {
+      setLoading(false);
+    }
   }, [tournamentId]);
 
   useEffect(() => { load(); }, [load]);
+
+  function retryLoad() {
+    setLoading(true);
+    load();
+  }
 
   const card = useMemo(() => {
     const round = tournament?.rounds?.find((r) => r.id === roundId);
@@ -161,17 +175,14 @@ export default function LeagueValidateScreen({ navigation, route }) {
     };
   }, [tournament, roundId, cardId, user?.id, serverCard?.leagueHandicap]);
 
-  const checkPartner = useCallback(async () => {
-    setBusy(true);
+  const checkPartner = useCallback(() => runAction(async () => {
     setError(null);
     try {
       setResult(await confirmLeagueCardByPartner(cardId));
     } catch (e) {
       setError(leagueErrorText(e) || t('league.validate.checkFailed'));
-    } finally {
-      setBusy(false);
     }
-  }, [cardId, t]);
+  }), [runAction, cardId, t]);
 
   useEffect(() => {
     let alive = true;
@@ -228,9 +239,8 @@ export default function LeagueValidateScreen({ navigation, route }) {
     }
   }
 
-  async function remind() {
+  const remind = () => runAction(async () => {
     setMarkerNote(null);
-    setBusy(true);
     try {
       if (pending.failed) {
         if (!(await ask(pending.userId, pending.name))) {
@@ -243,14 +253,11 @@ export default function LeagueValidateScreen({ navigation, route }) {
       }
     } catch (e) {
       setMarkerNote({ error: true, text: leagueErrorText(e) || t('league.validate.remindFailed') });
-    } finally {
-      setBusy(false);
     }
-  }
+  });
 
-  async function askSomeoneElse() {
+  const askSomeoneElse = () => runAction(async () => {
     setMarkerNote(null);
-    setBusy(true);
     try {
       if (!pending.failed) await cancelLeagueMarkerRequest(cardId);
       setSelected(defaultPick(candidates.filter((c) => c.userId !== pending.userId)));
@@ -259,42 +266,43 @@ export default function LeagueValidateScreen({ navigation, route }) {
       setResult((r) => r ?? { confirmed: false, reason: 'no_partner', settled: 18 });
     } catch (e) {
       setMarkerNote({ error: true, text: leagueErrorText(e) || t('league.validate.cancelFailed') });
-    } finally {
-      setBusy(false);
     }
-  }
+  });
 
-  async function submitAndConfirm() {
-    if (!card || busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const scored = await submitLeagueCard({
-        cardId,
-        holes: card.snapshot,
-        gross: card.gross,
-        points: card.points,
-        playingHandicap: card.playingHandicap,
-        // The server keeps the date it stamped at the announce.
-        playedOn: null,
-      });
-      setServerCard((c) => ({ ...(c ?? {}), ...scored }));
-      setReturnNote(null);
-      const r = await confirmLeagueCardByPartner(cardId);
-      setResult(r);
-      if (!r.confirmed && picked && !RESUBMIT_REASONS.includes(r.reason)) await ask(picked.userId, picked.name);
-    } catch (e) {
-      setError(leagueErrorText(e) || t('league.validate.submitFailed'));
-    } finally {
-      setBusy(false);
-    }
+  function submitAndConfirm() {
+    if (!card) return undefined;
+    return runAction(async () => {
+      setError(null);
+      try {
+        const scored = await submitLeagueCard({
+          cardId,
+          holes: card.snapshot,
+          gross: card.gross,
+          points: card.points,
+          playingHandicap: card.playingHandicap,
+          // The server keeps the date it stamped at the announce.
+          playedOn: null,
+        });
+        setServerCard((c) => ({ ...(c ?? {}), ...scored }));
+        setReturnNote(null);
+        const r = await confirmLeagueCardByPartner(cardId);
+        setResult(r);
+        if (!r.confirmed && picked && !RESUBMIT_REASONS.includes(r.reason)) await ask(picked.userId, picked.name);
+      } catch (e) {
+        setError(leagueErrorText(e) || t('league.validate.submitFailed'));
+      }
+    });
   }
 
   // Not settled / changed: read the server again, then resubmit (allowed
-  // while the card is 'submitted') and re-run the partner check.
+  // while the card is 'submitted') and re-run the partner check. Back to
+  // Submit with nothing left over from the last attempt.
   async function checkAgain() {
     setResult(null);
     setAlreadySubmitted(false);
+    setError(null);
+    setMarkerNote(null);
+    setPending(null);
     await load();
   }
 
@@ -308,15 +316,19 @@ export default function LeagueValidateScreen({ navigation, route }) {
     <ScreenHeader onBack={goBoard} title={t('league.validate.headerTitle', { month })} numberOfLines={1} />
   );
 
-  if (loading || !card) {
+  const phase = leagueValidatePhase({
+    loading, hasCard: !!card, result, pending, alreadySubmitted,
+  });
+
+  if (phase === VALIDATE_PHASE.LOADING || phase === VALIDATE_PHASE.LOAD_FAILED) {
     return (
       <ScreenContainer style={s.container} edges={['top', 'bottom']}>
         {header}
         <View style={s.center}>
-          {loading ? <ActivityIndicator color={theme.accent.primary} /> : (
+          {phase === VALIDATE_PHASE.LOADING ? <ActivityIndicator color={theme.accent.primary} /> : (
             <>
               <Text style={s.emptyText}>{t('league.validate.loadFailed')}</Text>
-              <TouchableOpacity style={s.secondaryBtn} onPress={load} activeOpacity={0.8}>
+              <TouchableOpacity style={s.secondaryBtn} onPress={retryLoad} activeOpacity={0.8}>
                 <Text style={s.secondaryText}>{t('common.retry')}</Text>
               </TouchableOpacity>
             </>
@@ -329,14 +341,16 @@ export default function LeagueValidateScreen({ navigation, route }) {
   const {
     round, roundNumber, player, strokes, playingHandicap, missing, rated, netDifferential,
   } = card;
-  const confirmed = !!result?.confirmed;
-  const waiting = !!pending && !confirmed;
-  const notConfirmed = !!result && !confirmed;
+  const confirmed = phase === VALIDATE_PHASE.CONFIRMED;
+  const waiting = phase === VALIDATE_PHASE.WAITING;
+  const resubmit = phase === VALIDATE_PHASE.RESUBMIT;
+  // Not confirmed and nobody waited on: a marker to pick, or Check again.
+  const notConfirmedOpen = phase === VALIDATE_PHASE.NOT_CONFIRMED || resubmit;
   const markerFirst = pending ? firstName(pending.name) : '';
   // Once submitted, the server's score is the card's score; until then the
   // preview's (an estimate without the league handicap).
   const serverScored = serverCard?.points != null
-    && (serverCard.status === 'submitted' || serverCard.status === 'confirmed');
+    && isPosted(serverCard);
   const shownPoints = serverScored ? serverCard.points : card.points;
   // A medal league's value: strokes to par (the server's, else the preview's).
   const previewToPar = missing.length > 0 ? null : card.gross - (format === 'medal_net' ? playingHandicap : 0) - card.par;
@@ -502,7 +516,7 @@ export default function LeagueValidateScreen({ navigation, route }) {
           </>
         )}
 
-        {notConfirmed && !waiting && (
+        {notConfirmedOpen && (
           <View style={[s.statusCard, s.statusWarn]}>
             <Feather name="alert-circle" size={18} color={theme.text.secondary} style={{ marginRight: 12 }} />
             <View style={{ flex: 1 }}>
@@ -571,21 +585,21 @@ export default function LeagueValidateScreen({ navigation, route }) {
         {missing.length > 0 && !result && !alreadySubmitted && editInScorecard}
         {!!error && <Text style={s.errorText}>{error}</Text>}
 
-        {(notConfirmed || waiting) && (
+        {(notConfirmedOpen || waiting) && (
           <>
-            {!waiting && RESUBMIT_REASONS.includes(result.reason) && (
+            {resubmit && (
               <TouchableOpacity style={s.secondaryBtn} onPress={checkAgain} activeOpacity={0.8}>
                 <Text style={s.secondaryText}>{t('league.validate.checkAgain')}</Text>
               </TouchableOpacity>
             )}
             {/* Nobody asked, or the last ask was sent back or expired: pick again. */}
-            {!waiting && !RESUBMIT_REASONS.includes(result.reason) && candidates.length > 0 && (
+            {phase === VALIDATE_PHASE.NOT_CONFIRMED && candidates.length > 0 && (
               <>
                 {picker}
                 {picked && (
                   <TouchableOpacity
                     style={[s.secondaryBtn, busy && s.disabled]}
-                    onPress={async () => { setBusy(true); await ask(picked.userId, picked.name); setBusy(false); }}
+                    onPress={() => runAction(() => ask(picked.userId, picked.name))}
                     disabled={busy}
                     accessibilityRole="button"
                   >
@@ -600,11 +614,12 @@ export default function LeagueValidateScreen({ navigation, route }) {
       </ScrollView>
 
       <View style={s.footer}>
-        {confirmed || waiting || (notConfirmed && !RESUBMIT_REASONS.includes(result.reason)) ? (
+        {confirmed || waiting || phase === VALIDATE_PHASE.NOT_CONFIRMED ? (
           <TouchableOpacity style={s.primaryBtn} onPress={goBoard} activeOpacity={0.8}>
             <Text style={s.primaryText}>{confirmed ? t('common.done') : t('league.validate.backToLeague')}</Text>
           </TouchableOpacity>
-        ) : alreadySubmitted && !result ? (
+        ) : phase === VALIDATE_PHASE.CHECK ? (
+
           <TouchableOpacity
             style={[s.primaryBtn, busy && s.disabled]}
             onPress={checkPartner}

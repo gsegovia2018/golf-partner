@@ -16,6 +16,7 @@ export default {
   'swing.home.updateTitle': 'Update the app to analyse swings',
   'swing.home.updateBody': 'This version of Golf Partner can\'t record or analyse yet. Your saved swings are still here.',
   'swing.home.analysing': 'Analysing',
+  'swing.home.stopped': 'Analysis stopped',
   'swing.home.failed': 'Could not analyse',
   'swing.home.noFault': 'No clear fault',
   'swing.home.rowActions': 'Swing actions',

@@ -16,6 +16,8 @@
 // name or the username: the server drops a display name that is the email's
 // local part or the username (20261018000000). No public name -> "Golfer" /
 // "Jugador".
+import { isOnBoard } from './leagueMembership';
+import { isPosted } from './leagueCardPhase';
 import { t, formatNumber, formatDate, formatTime, formatOrdinal } from '../i18n';
 import { monthResults, seasonTable, cardScore, isMedalFormat } from './leagueStandings';
 import {
@@ -79,7 +81,7 @@ const memberNameOf = (members, userId, lang) => {
   return shareName(publicDisplayName(m), lang);
 };
 const linkLines = (url, lang) => (url ? ['', t('league.share.msg.liveBoard', { url }, lang)] : []);
-const active = (members) => (members ?? []).filter((m) => !m.leftAt);
+const active = (members) => (members ?? []).filter(isOnBoard);
 const isMedal = (snapshot) => isMedalFormat(snapshot?.league?.format);
 // A ranking value as finished text in `lang` ('net −2', '36 pts').
 const scoreText = (value, format, lang) => formatScore(value, format ?? 'stableford', (key, params) => t(key, params, lang));
@@ -217,13 +219,13 @@ export function resultsMessage(snapshot, { month, now = new Date(), url = null, 
 // My scored card of a month (confirmed or submitted, with points), or null.
 export function shareableCard(snapshot, month, userId) {
   return (snapshot?.cardsByMonth?.[month] ?? []).find((c) => c.userId === userId
-    && (c.status === 'confirmed' || c.status === 'submitted') && c.points != null) ?? null;
+    && isPosted(c) && c.points != null) ?? null;
 }
 
 // The ⋯ Card actions menu's "Share card" item (same shape as
 // leagueView.cardActions items): my own scored card only, null otherwise.
 export function shareCardAction(card, isOwner) {
-  if (!isOwner || !card || card.points == null || (card.status !== 'confirmed' && card.status !== 'submitted')) return null;
+  if (!isOwner || !card || card.points == null || !isPosted(card)) return null;
   return {
     kind: 'share', icon: 'share-2', enabled: true,
     title: { key: 'league.share.cardAction.title' }, sub: { key: 'league.share.cardAction.sub' },

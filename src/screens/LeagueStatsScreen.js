@@ -1,3 +1,4 @@
+import { isOnBoard } from '../store/leagueMembership';
 import React, { useMemo, useState } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, ScrollView, ActivityIndicator,
@@ -13,7 +14,7 @@ import { useTheme } from '../theme/ThemeContext';
 import { useAuth } from '../context/AuthContext';
 import { useLeague } from '../hooks/useLeague';
 import { seasonTable, isMedalFormat, compareScores } from '../store/leagueStandings';
-import { needsApproval } from '../store/leagueRules';
+import { countsTowardStandings } from '../store/leagueCardPhase';
 import { currentMonthKey, formatScore, formatToPar } from '../store/leagueView';
 import { memberName } from '../lib/leagueNames';
 import { useTabBarScroll, useTabBarClearance } from '../navigation/tabBarChrome';
@@ -67,10 +68,10 @@ export default function LeagueStatsScreen({ navigation, route }) {
   const view = useMemo(() => {
     if (!data) return null;
     const { league, members, cardsByMonth } = data;
-    const active = members.filter((m) => !m.leftAt);
+    const active = members.filter(isOnBoard);
     const table = seasonTable(active, cardsByMonth, league.pointsTable, { participationPoints: league.participationPoints, format: league.format });
     const scored = Object.keys(cardsByMonth)
-      .filter((m) => cardsByMonth[m].some((c) => c.status === 'confirmed' && !needsApproval(c))).sort();
+      .filter((m) => cardsByMonth[m].some((c) => countsTowardStandings(c))).sort();
     return { league, members, active, cardsByMonth, table, scored };
   }, [data]);
 

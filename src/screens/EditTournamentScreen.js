@@ -11,10 +11,11 @@ import { useTheme } from '../theme/ThemeContext';
 import { useT, t as translate } from '../i18n';
 import {
   loadTournament, subscribeTournamentChanges, DEFAULT_SETTINGS, buildTeamsForMode,
-  normalizeRoundHandicaps, isRoundComplete,
+  normalizeRoundHandicaps,
   getActiveTournamentSnapshot, getTournamentSnapshot, getTournament,
 } from '../store/tournamentStore';
 import { mutate } from '../store/mutate';
+import { roundPhase, isFinished } from '../store/gamePhase';
 import { deleteShotsForRound } from '../store/shotStore';
 import { normalizeRoundNotes, roundNoteText } from '../store/roundNotes';
 import { isScoringModeAllowed, fallbackScoringMode } from '../components/ScoringModePicker';
@@ -25,15 +26,10 @@ import {
   canRemoveRoundFromEditor,
   roundRemovalConfirmation,
 } from './editTournamentRoundDeletion';
-
-async function confirmDialog(title, message, confirmLabel) {
-  if (Platform.OS === 'web') return window.confirm(`${title}\n\n${message}`);
-  return new Promise((resolve) => Alert.alert(
-    title, message,
-    [{ text: translate('setup.edit.cancel'), style: 'cancel', onPress: () => resolve(false) },
-     { text: confirmLabel, style: 'destructive', onPress: () => resolve(true) }],
-  ));
-}
+import useAutosave from '../hooks/useAutosave';
+import SaveStatusPill from '../components/SaveStatusPill';
+import ConfirmModal, { useConfirm } from './home/ConfirmModal';
+import { makeStyles as makeHomeStyles } from './home/homeStyles';
 
 function defaultHoles() {
   return Array.from({ length: 18 }, (_, i) => ({
@@ -93,6 +89,8 @@ export default function EditTournamentScreen({ navigation, route }) {
   const t = useT();
   const { theme } = useTheme();
   const s = makeStyles(theme);
+  const confirmStyles = useMemo(() => makeHomeStyles(theme), [theme]);
+  const { confirm, confirmState, resolveConfirm } = useConfirm();
   // Edit the tournament the user navigated into (route param), not the global
   // active one. Falls back to the active tournament for legacy callers that
   // navigate here without params.
@@ -108,9 +106,10 @@ export default function EditTournamentScreen({ navigation, route }) {
   const [settings, setSettings] = useState(() => editableSettingsFromTournament(initialTournament));
   const [name, setName] = useState(() => initialTournament?.name ?? '');
   // 'idle' | 'saving' | 'saved' | 'error' — drives the small status pill.
-  const [saveState, setSaveState] = useState('idle');
+  // Saves run one at a time and the latest one owns the status; a save
+  // still pending when the screen closes is sent, not dropped.
+  const { status: saveState, schedule: scheduleSave } = useAutosave({ flushOnUnmount: true });
   const tournamentRef = useRef(null);
-  const saveTimeoutRef = useRef(null);
   const isFirstRender = useRef(true);
   // Last note text emitted (or seeded from a load) per round id — the dedup
   // baseline for note.set. See emittedNotesSeed above.
@@ -186,101 +185,97 @@ export default function EditTournamentScreen({ navigation, route }) {
     if (isFirstRender.current) { isFirstRender.current = false; return; }
     if (skipNextSaveRef.current) { skipNextSaveRef.current = false; return; }
     if (!tournamentRef.current) return;
-    if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
-    setSaveState('saving');
-    saveTimeoutRef.current = setTimeout(async () => {
-      try {
-        const builtRounds = rounds.map((r) => ({
-          ...r,
-          playerHandicaps: Object.fromEntries(
-            Object.entries(r.playerHandicaps).map(([id, v]) => [id, parseInt(v, 10) || 0]),
-          ),
-          manualHandicaps: { ...(r.manualHandicaps ?? {}) },
-        }));
+    scheduleSave(async () => {
+      const builtRounds = rounds.map((r) => ({
+        ...r,
+        playerHandicaps: Object.fromEntries(
+          Object.entries(r.playerHandicaps).map(([id, v]) => [id, parseInt(v, 10) || 0]),
+        ),
+        manualHandicaps: { ...(r.manualHandicaps ?? {}) },
+      }));
 
-        // Round-level fields (course/holes/tees/handicaps, and brand-new
-        // rounds from addRound) go through round.upsert — a whole-round
-        // upsert, since a tournament.updateProfile patch only ever reaches
-        // tournaments.props/name/kind (see patch_game_tournament), never the
-        // normalized game_rounds rows. Tournament-wide settings still go
-        // through tournament.updateProfile.
-        //
-        // isNew tells mutationWrites.js whether this round already exists on
-        // the server: this screen deliberately never refreshes round-level
-        // fields while open, so builtRounds[i] can be stale for an EXISTING
-        // round — mutationWrites.js patches only the fields this screen owns
-        // in that case (never the whole stale body) rather than clobbering a
-        // concurrent device's pairs.set/round.reveal/handicap.set/etc. A
-        // round this screen just created via addRound (not yet in
-        // `current.rounds`, the pre-edit snapshot) is genuinely new and safe
-        // to upsert in full.
-        //
-        // Round notes are deliberately NOT part of round.upsert's payload
-        // (mutationWrites.js's ROUND_UPSERT_OWNED_FIELDS excludes `notes`):
-        // get_game_tournament reassembles notes from game_round_notes, not
-        // game_rounds.body, so a body patch would be a dead write — the
-        // exact bug this fixes (Task 11 review finding C: editor notes never
-        // reached peers). Each round's note is instead pushed through its own
-        // note.set mutation, chained in the same sequential `current` pass so
-        // it can't race the round.upsert call for the same round.
-        //
-        // The debounce fires on ANY field edit (course name, a handicap, …),
-        // so note.set is emitted ONLY when this round's note text differs
-        // from the last value we EMITTED for it (lastEmittedNotesRef, seeded
-        // from the loaded value). Gating on the last-emitted value — NOT the
-        // tournament STATE, which lags this effect — is what lets a
-        // revert-to-loaded-value still emit: load '' → type "Wet" → emit →
-        // delete back to '' must re-emit '' to clear the server row, or the
-        // next load silently re-fills the field (data loss). Without any
-        // dedup, every autosave would re-push an unchanged note for every
-        // round, doubling round RPC/queue traffic.
-        let current = tournamentRef.current;
-        for (let i = 0; i < builtRounds.length; i++) {
-          const built = builtRounds[i];
-          const isNew = !current.rounds?.some((r) => r.id === built.id);
-          const nextNote = normalizeRoundNotes(built.notes).round ?? '';
-          const lastEmittedNote = lastEmittedNotesRef.current[built.id] ?? '';
-          current = await mutate(current, {
-            type: 'round.upsert', roundId: built.id, roundIndex: i, round: built, isNew,
-          });
-          if (nextNote !== lastEmittedNote) {
-            lastEmittedNotesRef.current[built.id] = nextNote;
-            current = await mutate(current, {
-              type: 'note.set',
-              scope: 'round',
-              roundId: built.id,
-              text: nextNote,
-            });
-          }
-        }
-        // The tournament name rides the same updateProfile patch, but only
-        // when the trimmed value is non-empty (name is never-clearable:
-        // mutate.js and the server both skip a null, and an empty string
-        // would be written verbatim) AND differs from the last
-        // emitted/seeded value.
-        const trimmedName = name.trim();
-        const includeName = !!trimmedName && trimmedName !== lastEmittedNameRef.current;
-        await mutate(current, {
-          type: 'tournament.updateProfile',
-          patch: {
-            ...(includeName ? { name: trimmedName } : {}),
-            settings: {
-              ...settings,
-              bestBallValue: parseInt(settings.bestBallValue, 10) || 1,
-              worstBallValue: parseInt(settings.worstBallValue, 10) || 1,
-            },
-          },
+      // Round-level fields (course/holes/tees/handicaps, and brand-new
+      // rounds from addRound) go through round.upsert — a whole-round
+      // upsert, since a tournament.updateProfile patch only ever reaches
+      // tournaments.props/name/kind (see patch_game_tournament), never the
+      // normalized game_rounds rows. Tournament-wide settings still go
+      // through tournament.updateProfile.
+      //
+      // isNew tells mutationWrites.js whether this round already exists on
+      // the server: this screen deliberately never refreshes round-level
+      // fields while open, so builtRounds[i] can be stale for an EXISTING
+      // round — mutationWrites.js patches only the fields this screen owns
+      // in that case (never the whole stale body) rather than clobbering a
+      // concurrent device's pairs.set/round.reveal/handicap.set/etc. A
+      // round this screen just created via addRound (not yet in
+      // `current.rounds`, the pre-edit snapshot) is genuinely new and safe
+      // to upsert in full.
+      //
+      // Round notes are deliberately NOT part of round.upsert's payload
+      // (mutationWrites.js's ROUND_UPSERT_OWNED_FIELDS excludes `notes`):
+      // get_game_tournament reassembles notes from game_round_notes, not
+      // game_rounds.body, so a body patch would be a dead write — the
+      // exact bug this fixes (Task 11 review finding C: editor notes never
+      // reached peers). Each round's note is instead pushed through its own
+      // note.set mutation, chained in the same sequential `current` pass so
+      // it can't race the round.upsert call for the same round.
+      //
+      // The debounce fires on ANY field edit (course name, a handicap, …),
+      // so note.set is emitted ONLY when this round's note text differs
+      // from the last value we EMITTED for it (lastEmittedNotesRef, seeded
+      // from the loaded value). Gating on the last-emitted value — NOT the
+      // tournament STATE, which lags this effect — is what lets a
+      // revert-to-loaded-value still emit: load '' → type "Wet" → emit →
+      // delete back to '' must re-emit '' to clear the server row, or the
+      // next load silently re-fills the field (data loss). Without any
+      // dedup, every autosave would re-push an unchanged note for every
+      // round, doubling round RPC/queue traffic.
+      let current = tournamentRef.current;
+      for (let i = 0; i < builtRounds.length; i++) {
+        const built = builtRounds[i];
+        const isNew = !current.rounds?.some((r) => r.id === built.id);
+        const nextNote = normalizeRoundNotes(built.notes).round ?? '';
+        const lastEmittedNote = lastEmittedNotesRef.current[built.id] ?? '';
+        current = await mutate(current, {
+          type: 'round.upsert', roundId: built.id, roundIndex: i, round: built, isNew,
         });
-        if (includeName) lastEmittedNameRef.current = trimmedName;
-        setSaveState('saved');
-      } catch (err) {
-        setSaveState('error');
+        if (nextNote !== lastEmittedNote) {
+          lastEmittedNotesRef.current[built.id] = nextNote;
+          current = await mutate(current, {
+            type: 'note.set',
+            scope: 'round',
+            roundId: built.id,
+            text: nextNote,
+          });
+        }
+      }
+      // The tournament name rides the same updateProfile patch, but only
+      // when the trimmed value is non-empty (name is never-clearable:
+      // mutate.js and the server both skip a null, and an empty string
+      // would be written verbatim) AND differs from the last
+      // emitted/seeded value.
+      const trimmedName = name.trim();
+      const includeName = !!trimmedName && trimmedName !== lastEmittedNameRef.current;
+      await mutate(current, {
+        type: 'tournament.updateProfile',
+        patch: {
+          ...(includeName ? { name: trimmedName } : {}),
+          settings: {
+            ...settings,
+            bestBallValue: parseInt(settings.bestBallValue, 10) || 1,
+            worstBallValue: parseInt(settings.worstBallValue, 10) || 1,
+          },
+        },
+      });
+      if (includeName) lastEmittedNameRef.current = trimmedName;
+    }, {
+      onError: (err) => {
         const msg = err?.message ?? translate('setup.edit.saveError');
         if (Platform.OS === 'web') window.alert(msg);
         else Alert.alert(translate('setup.edit.saveFailed'), msg);
-      }
-    }, 400);
-  }, [rounds, settings, name]);
+      },
+    });
+  }, [rounds, settings, name, scheduleSave]);
 
   // Keep the scoring mode valid for the current player count. An existing
   // tournament loaded with e.g. bestball but only 3 players gets nudged back
@@ -357,11 +352,12 @@ export default function EditTournamentScreen({ navigation, route }) {
       players,
       tournament: { ...tournamentRef.current, rounds },
     });
-    const ok = await confirmDialog(
-      translate(confirmation.titleKey),
-      translate(confirmation.messageKey, confirmation.params),
-      translate(confirmation.confirmKey),
-    );
+    const ok = await confirm({
+      title: translate(confirmation.titleKey),
+      message: translate(confirmation.messageKey, confirmation.params),
+      confirmLabel: translate(confirmation.confirmKey),
+      destructive: true,
+    });
     if (!ok) return;
     // Persist the deletion through mutate() so the round.remove mutation is
     // queued and the round drops out of the local blob immediately — the
@@ -410,25 +406,10 @@ export default function EditTournamentScreen({ navigation, route }) {
       <View style={s.header}>
         <IconButton icon="chevron-left" onPress={() => navigation.goBack()} />
         <Text style={s.headerTitle}>{t('setup.edit.title')}</Text>
-        {saveState === 'idle' ? (
-          <View style={{ width: 64 }} />
-        ) : (
-          <View style={[
-            s.savePill,
-            saveState === 'error' && s.savePillError,
-            saveState === 'saved' && s.savePillSaved,
-          ]}>
-            <Feather
-              name={saveState === 'error' ? 'alert-circle' : saveState === 'saved' ? 'check' : 'loader'}
-              size={11}
-              color={saveState === 'error' ? theme.destructive : theme.text.muted}
-              style={{ marginRight: 4 }}
-            />
-            <Text style={[s.savePillText, saveState === 'error' && s.savePillTextError]}>
-              {saveState === 'error' ? t('setup.edit.saveFailed') : saveState === 'saved' ? t('setup.edit.saved') : t('setup.edit.saving')}
-            </Text>
-          </View>
-        )}
+        <SaveStatusPill
+          status={saveState}
+          labels={{ saving: t('setup.edit.saving'), saved: t('setup.edit.saved'), failed: t('setup.edit.saveFailed') }}
+        />
       </View>
 
       <ScrollView style={s.container} contentContainerStyle={s.content} automaticallyAdjustKeyboardInsets>
@@ -452,7 +433,7 @@ export default function EditTournamentScreen({ navigation, route }) {
         {rounds.map((r, ri) => {
           // Finished rounds are score-edit locked, but can still be removed
           // from history when another round remains in the tournament.
-          const finished = isRoundComplete(r, players) || !!tournament?.finishedAt;
+          const finished = isFinished(roundPhase(tournament, r, { players }));
           const canRemove = canRemoveRoundFromEditor({ ...tournament, rounds }, ri);
           // A round with a league card keeps the holes and tees it was announced with.
           const leagueRound = leagueCardsOf(tournament).some((e) => e.roundId === r.id);
@@ -531,7 +512,9 @@ export default function EditTournamentScreen({ navigation, route }) {
           </TouchableOpacity>
         </View>
       </ScrollView>
+      <ConfirmModal state={confirmState} onResult={resolveConfirm} s={confirmStyles} />
     </ScreenContainer>
+
   );
 }
 
@@ -542,17 +525,6 @@ const makeStyles = (theme) => StyleSheet.create({
     paddingHorizontal: 20, paddingTop: 16, paddingBottom: 12, backgroundColor: theme.bg.primary,
   },
   headerTitle: { fontFamily: 'PlusJakartaSans-Bold', fontSize: 17, color: theme.text.primary },
-  savePill: {
-    flexDirection: 'row', alignItems: 'center',
-    minWidth: 64, justifyContent: 'center',
-    backgroundColor: theme.bg.secondary,
-    borderRadius: 10, borderWidth: 1, borderColor: theme.border.default,
-    paddingHorizontal: 8, paddingVertical: 4,
-  },
-  savePillSaved: { borderColor: theme.accent.primary + '55' },
-  savePillError: { borderColor: theme.destructive, backgroundColor: theme.destructive + '15' },
-  savePillText: { fontFamily: 'PlusJakartaSans-SemiBold', fontSize: 10, color: theme.text.muted },
-  savePillTextError: { color: theme.destructive },
   container: { flex: 1 },
   content: { padding: 20, paddingTop: 4, paddingBottom: 40 },
   sectionTitle: {

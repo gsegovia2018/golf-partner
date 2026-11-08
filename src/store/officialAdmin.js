@@ -3,6 +3,26 @@ import { supabase } from '../lib/supabase';
 import { authUser } from '../lib/authUser';
 import { assignRoundRobinMarkers } from './officialScoring';
 import { t } from '../i18n';
+import {
+  canEditParties, canStart, canReassignMarker, canFinalizeParty, RoundPhaseError,
+} from './officialRoundPhase';
+
+// Phase reads for the guards below. The server enforces the same rules
+// (migration 20261108100000); checking first gives the admin a clear message
+// instead of a raw trigger error.
+async function roundStatusOf(roundId) {
+  const { data, error } = await supabase
+    .from('tournament_rounds').select('status').eq('id', roundId).single();
+  if (error) throw error;
+  return data?.status;
+}
+
+async function partyStateOf(partyId) {
+  const { data, error } = await supabase
+    .from('tournament_parties').select('locked, tournament_rounds(status)').eq('id', partyId).single();
+  if (error) throw error;
+  return { locked: !!data?.locked, status: data?.tournament_rounds?.status };
+}
 
 // Create an official tournament shell. Reuses the tournaments table; kind
 // flags it official. Returns the new tournament id.
@@ -84,8 +104,10 @@ export async function createRound(tournamentId, { roundIndex, course, format }) 
 
 // Persist a round's party layout. `parties` is [[rosterId,...], ...]; each
 // inner array is one party in seat order. Markers are derived round-robin.
-// Replaces any existing parties for the round (only valid while status=setup).
+// Replaces any existing parties for the round — only while the round is in setup.
 export async function saveParties(tournamentId, roundId, parties) {
+  const status = await roundStatusOf(roundId);
+  if (!canEditParties(status)) throw new RoundPhaseError(t('official.phase.partiesFrozen'), status);
   const { error: delErr } = await supabase
     .from('tournament_parties').delete().eq('round_id', roundId);
   if (delErr) throw delErr;
@@ -110,8 +132,13 @@ export async function saveParties(tournamentId, roundId, parties) {
   }
 }
 
-// Admin override: set who a player marks.
+// Admin override: set who a player marks. In setup, or in an open party of a
+// live round (the withdraw flow heals the marker chain this way).
 export async function overrideMarker(partyId, rosterId, marksRosterId) {
+  const { locked, status } = await partyStateOf(partyId);
+  if (!canReassignMarker(status, locked)) {
+    throw new RoundPhaseError(t(locked ? 'official.phase.partyLocked' : 'official.phase.partiesFrozen'), status);
+  }
   const { error } = await supabase
     .from('tournament_party_members')
     .update({ marks_roster_id: marksRosterId })
@@ -119,7 +146,15 @@ export async function overrideMarker(partyId, rosterId, marksRosterId) {
   if (error) throw error;
 }
 
+// setup → live. Never a restart: a live or locked round stays where it is.
 export async function startRound(roundId) {
+  const status = await roundStatusOf(roundId);
+  const { data: parties, error: pErr } = await supabase
+    .from('tournament_parties').select('id').eq('round_id', roundId);
+  if (pErr) throw pErr;
+  if (!canStart(status, parties?.length ?? 0)) {
+    throw new RoundPhaseError(t(status === 'setup' ? 'official.phase.noParties' : 'official.phase.alreadyStarted'), status);
+  }
   const { error } = await supabase
     .from('tournament_rounds').update({ status: 'live' }).eq('id', roundId);
   if (error) throw error;
@@ -141,7 +176,13 @@ export async function forceResolve(roundId, hole, subjectRosterId, strokes, admi
   }
 }
 
+// open → locked, only in a live round. The server locks the round when this
+// was its last open party.
 export async function forceFinalizeParty(partyId) {
+  const { locked, status } = await partyStateOf(partyId);
+  if (!canFinalizeParty(status, locked)) {
+    throw new RoundPhaseError(t(locked ? 'official.phase.partyLocked' : 'official.phase.notLive'), status);
+  }
   const { error } = await supabase
     .from('tournament_parties').update({ locked: true }).eq('id', partyId);
   if (error) throw error;

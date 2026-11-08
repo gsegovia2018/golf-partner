@@ -15,7 +15,7 @@ import { semantic } from '../theme/tokens';
 import { useSwingTone } from '../components/swing/swingTone';
 import { haptic } from '../lib/haptics';
 import {
-  subscribeSwings, getSwingsVersion, getSwings, getSwingProfile, hydrateSwings,
+  subscribeSwings, getSwingsVersion, getSwings, getSwingProfile, hydrateSwings, isSwingRunning,
   createSwing, deleteSwing, storageBytes, defaultSwingName, hasCustomName, setSwingProfile,
 } from '../store/swingStore';
 import { getSwingAvailability } from '../swing/availability';
@@ -23,7 +23,8 @@ import { pickSwingVideo } from '../swing/importVideo';
 import { displayUri } from '../swing/fs';
 import { defaultHeightCm } from '../swing/scale';
 import { normClub } from '../swing/checks';
-import { passDone, markTotalOf } from '../swing/markPass';
+import { markTotalOf } from '../swing/markPass';
+import { recordPhase, ROW_PHASE } from '../swing/lifecycle';
 import { SWING_STRINGS } from '../swing/strings';
 import { deleteSharedSwing } from '../store/swingShareStore';
 import { useT } from '../i18n';
@@ -131,8 +132,10 @@ export default function SwingHomeScreen({ navigation }) {
   const toggle = (id) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : p.length >= 2 ? p : [...p, id]));
   const endSelect = () => { setSelecting(false); setPicked([]); };
 
-  // D26: a swing whose marking pass is unfinished resumes it; Results come after.
-  const unmarked = (sw) => sw.status === 'ready' && !!sw.marked && !passDone(sw.marked);
+  // D26: a swing whose marking pass is unfinished resumes it; Results come after. A pending swing
+  // nobody is analysing now (the app was closed mid-run) says it stopped; Results run it again.
+  const phaseOf = (sw) => recordPhase(sw, isSwingRunning(sw.id));
+  const unmarked = (sw) => phaseOf(sw) === ROW_PHASE.MARKING;
   // Compare pairs swings filmed from the same side: their checks are different lists (plan 2026-10-30)
   const pickView = selecting && picked.length ? (swings.find((x) => x.id === picked[0])?.view ?? 'dtl') : null;
   const blocked = (sw) => !!pickView && !picked.includes(sw.id) && (sw.view ?? 'dtl') !== pickView;
@@ -174,11 +177,13 @@ export default function SwingHomeScreen({ navigation }) {
 
   const renderRow = (sw) => {
     const sel = selecting ? picked.includes(sw.id) : null;
-    const marking = unmarked(sw);
-    const headline = sw.status === 'pending' ? T.analysing
-      : sw.status === 'error' ? T.failed
-        : marking ? T.finishMarking
-          : sw.mainFault ? SWING_STRINGS.fault[sw.mainFault] ?? sw.mainFault : T.noFault;
+    const rowPhase = phaseOf(sw);
+    const marking = rowPhase === ROW_PHASE.MARKING;
+    const headline = rowPhase === ROW_PHASE.ANALYSING ? T.analysing
+      : rowPhase === ROW_PHASE.STOPPED ? T.stopped
+        : rowPhase === ROW_PHASE.ERROR ? T.failed
+          : marking ? T.finishMarking
+            : sw.mainFault ? SWING_STRINGS.fault[sw.mainFault] ?? sw.mainFault : T.noFault;
     const lead = hasCustomName(sw) ? sw.name : defaultSwingName(sw.createdAt); // date and time: several swings a day are common
     const c = marking ? null : sw.counts;
     const clubName = SWING_STRINGS.club[normClub(sw.club)];

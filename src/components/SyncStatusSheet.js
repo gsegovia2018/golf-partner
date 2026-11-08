@@ -11,6 +11,8 @@ import {
 } from '../store/tournamentStore';
 import { syncQueue } from '../store/syncQueue';
 import { retrySync } from '../store/syncWorker';
+import { schedulePush } from '../engine/store/replicator';
+import { worstSyncStatus } from '../engine/store/syncStatus';
 
 const STATE_COLOR = {
   idle: '#4a7c4a',
@@ -33,9 +35,13 @@ function formatRelative(ts, t) {
   return t('shared.sync.daysAgo', { n: day });
 }
 
-// `status` / `lastError` / `cardsPending` / `unsentHole` are supplied by the
-// scorecard from the card engine (src/engine/store/replicator.js). Everywhere
-// else the sheet keeps subscribing to the setup-layer sync status itself.
+// Two machines sync a game: the card engine (scores) and the setup queue
+// (roster, rounds, notes). `status` / `lastError` / `cardsPending` /
+// `unsentHole` are supplied by the scorecard from the card engine
+// (src/engine/store/replicator.js); the sheet subscribes to the setup queue
+// itself. What it shows covers both: the dot is the worse of the two, the
+// pending count is the queued setup changes plus my unsent card, and Retry
+// kicks both.
 export default function SyncStatusSheet({
   visible, onClose,
   status: statusOverride, lastError = null, cardsPending = false, unsentHole = null,
@@ -46,7 +52,7 @@ export default function SyncStatusSheet({
   const [storeStatus, setStoreStatus] = useState('idle');
   const [lastSyncAt, setLastSyncAt] = useState(null);
   const [pending, setPending] = useState(0);
-  const status = statusOverride ?? storeStatus;
+  const status = statusOverride == null ? storeStatus : worstSyncStatus(statusOverride, storeStatus);
 
   useEffect(() => {
     if (!visible) return;
@@ -60,10 +66,19 @@ export default function SyncStatusSheet({
   useEffect(() => {
     if (!visible) return;
     markConflictsRead().catch(() => {});
-    syncQueue.all().then((all) => setPending(all.length)).catch(() => setPending(0));
   }, [visible]);
 
-  const onRetry = useCallback(() => { retrySync(); }, []);
+  // Re-counted whenever the setup queue's status moves, so the number follows
+  // the dot instead of freezing at the moment the sheet opened.
+  useEffect(() => {
+    if (!visible) return;
+    syncQueue.all().then((all) => setPending(all.length)).catch(() => setPending(0));
+  }, [visible, storeStatus]);
+
+  const onRetry = useCallback(() => {
+    retrySync();
+    schedulePush();
+  }, []);
 
   return (
     <BottomSheet visible={visible} onClose={onClose} sheetStyle={s.sheet}>
@@ -78,7 +93,7 @@ export default function SyncStatusSheet({
             <View style={[s.dot, { backgroundColor: STATE_COLOR[status] }]} />
             <Text style={s.stateLabel}>{t(`shared.sync.state.${status}`)}</Text>
           </View>
-          <Text style={s.meta}>{t('shared.sync.pending', { count: pending })}</Text>
+          <Text style={s.meta}>{t('shared.sync.pending', { count: pending + (cardsPending ? 1 : 0) })}</Text>
           <Text style={s.meta}>{t('shared.sync.lastSync', { when: formatRelative(lastSyncAt, t) })}</Text>
           {unsentHole != null && (
             <Text style={s.meta}>
