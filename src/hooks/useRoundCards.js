@@ -48,9 +48,15 @@ export function useRoundCards(tid, roundId) {
   return { state, actions };
 }
 
-/** 'idle' | 'pending' | 'syncing' | 'error' — for the sync sheet / header. */
-export function useSyncStatus() {
-  return useSyncExternalStore(subscribeSyncStatus, getSyncStatus, getSyncStatus);
+/**
+ * 'idle' | 'pending' | 'syncing' | 'error' — for the sync sheet / header.
+ * With a `tid`, that game's own status, so one stuck game does not show as
+ * an error on every scorecard; without one, the app-wide status.
+ */
+export function useSyncStatus(tid = null) {
+  const subscribe = useCallback((cb) => subscribeSyncStatus(cb, tid), [tid]);
+  const getSnapshot = useCallback(() => getSyncStatus(tid), [tid]);
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
 export default useRoundCards;

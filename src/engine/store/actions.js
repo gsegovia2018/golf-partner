@@ -122,7 +122,7 @@ export async function publishHole(tid, roundId, hole, now = Date.now()) {
 
   await getCardStorage().addPendingTid(tid);
   applyRound(tid, roundId, { draft: outcome.draft, myCard: outcome.card, minePending: true });
-  schedulePush();
+  schedulePush(tid);
   return true;
 }
 
@@ -178,7 +178,7 @@ export async function resolve(tid, roundId, { playerId, hole, value, now = Date.
     resolutions: outcome.forRound,
     ...(outcome.card ? { myCard: outcome.card, minePending: true } : {}),
   });
-  schedulePush();
+  schedulePush(tid);
   return outcome.resolution;
 }
 
@@ -216,6 +216,6 @@ export async function identify(tid, { playerId = null, userId = null } = {}) {
   for (const { roundId, card } of updated) {
     applyRound(tid, roundId, { myCard: card, minePending: true });
   }
-  if (updated.length) schedulePush();
+  if (updated.length) schedulePush(tid);
   return updated.length;
 }
