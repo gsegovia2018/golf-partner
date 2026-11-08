@@ -19,21 +19,23 @@ jest.mock('../videoThumbWeb', () => ({
 
 jest.mock('../../store/mediaStore', () => ({
   insertMediaRow: jest.fn(() => Promise.resolve()),
+  deleteMedia: jest.fn(() => Promise.resolve()),
 }));
 
 // `mock`-prefixed names are exempted from jest's out-of-scope-variable check
 // for module factories, so the upload spy must be named accordingly.
 const mockUpload = jest.fn(() => Promise.resolve({ error: null }));
+const mockRemove = jest.fn(() => Promise.resolve({ error: null }));
 jest.mock('../supabase', () => ({
   supabase: {
     storage: {
-      from: () => ({ upload: (...args) => mockUpload(...args) }),
+      from: () => ({ upload: (...args) => mockUpload(...args), remove: (...args) => mockRemove(...args) }),
     },
   },
 }));
 
 const ImageManipulator = require('expo-image-manipulator');
-const { insertMediaRow } = require('../../store/mediaStore');
+const { insertMediaRow, deleteMedia } = require('../../store/mediaStore');
 const { processUpload } = require('../mediaUpload');
 
 describe('processUpload thumbnail-failure handling', () => {
@@ -84,6 +86,45 @@ describe('processUpload thumbnail-failure handling', () => {
     expect(insertMediaRow).toHaveBeenCalledWith(
       expect.objectContaining({ storagePath: 't1/r1/m1.jpg', thumbPath: 't1/r1/thumbs/m1.jpg' }),
     );
+  });
+});
+
+// Deleting a queued photo while it uploads only drops its queue entry; the
+// in-flight upload must not then insert the row and bring the photo back.
+describe('processUpload when the entry is deleted mid-upload', () => {
+  const entry = { id: 'm1', tournamentId: 't1', roundId: 'r1', holeIndex: 0, kind: 'photo', localUri: 'file://o.jpg' };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockUpload.mockResolvedValue({ error: null });
+    ImageManipulator.manipulateAsync.mockResolvedValue({ uri: 'file://x.jpg' });
+  });
+
+  test('deleted before the insert: no row, and the uploaded files are removed', async () => {
+    const result = await processUpload(entry, { isCancelled: async () => true });
+
+    expect(result).toEqual({ cancelled: true });
+    expect(insertMediaRow).not.toHaveBeenCalled();
+    expect(mockRemove).toHaveBeenCalledWith(['t1/r1/m1.jpg', 't1/r1/thumbs/m1.jpg']);
+  });
+
+  test('deleted while the row was inserting: the row and files are deleted again', async () => {
+    const answers = [false, true];
+    const result = await processUpload(entry, { isCancelled: async () => answers.shift() });
+
+    expect(result).toEqual({ cancelled: true });
+    expect(insertMediaRow).toHaveBeenCalledTimes(1);
+    expect(deleteMedia).toHaveBeenCalledWith({
+      id: 'm1', storagePath: 't1/r1/m1.jpg', thumbPath: 't1/r1/thumbs/m1.jpg',
+    });
+  });
+
+  test('still queued: inserts as before', async () => {
+    const result = await processUpload(entry, { isCancelled: async () => false });
+
+    expect(result).toEqual({ storagePath: 't1/r1/m1.jpg', thumbPath: 't1/r1/thumbs/m1.jpg' });
+    expect(deleteMedia).not.toHaveBeenCalled();
+    expect(mockRemove).not.toHaveBeenCalled();
   });
 });
 

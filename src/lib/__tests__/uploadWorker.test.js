@@ -1,5 +1,6 @@
 jest.mock('../../store/mediaQueue', () => ({
-  listQueue: jest.fn(),
+  listQueue: jest.fn(() => Promise.resolve([])),
+  getQueueEntry: jest.fn(() => Promise.resolve(null)),
   updateQueueEntry: jest.fn(() => Promise.resolve()),
   removeQueueEntry: jest.fn(() => Promise.resolve()),
 }));
@@ -57,8 +58,8 @@ describe('uploadWorker drain', () => {
     await drainDone;
 
     expect(processUpload).toHaveBeenCalledTimes(2);
-    expect(processUpload).toHaveBeenNthCalledWith(1, entryA);
-    expect(processUpload).toHaveBeenNthCalledWith(2, entryB);
+    expect(processUpload).toHaveBeenNthCalledWith(1, entryA, expect.anything());
+    expect(processUpload).toHaveBeenNthCalledWith(2, entryB, expect.anything());
     expect(removeQueueEntry).toHaveBeenCalledWith('a');
     expect(removeQueueEntry).toHaveBeenCalledWith('b');
   });
@@ -74,7 +75,7 @@ describe('uploadWorker drain', () => {
     await kickUploadWorker();
 
     expect(processUpload).toHaveBeenCalledTimes(1);
-    expect(processUpload).toHaveBeenCalledWith(dueEntry);
+    expect(processUpload).toHaveBeenCalledWith(dueEntry, expect.anything());
     expect(removeQueueEntry).toHaveBeenCalledWith('due');
     expect(removeQueueEntry).not.toHaveBeenCalledWith('future');
   });
