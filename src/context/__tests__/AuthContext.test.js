@@ -247,3 +247,78 @@ describe('AuthProvider hands the session user to lib/authUser', () => {
     await AsyncStorage.removeItem('sb-test-auth-token');
   });
 });
+
+// One explicit session state (authSession.js): recovery ends with the session,
+// and a restore never applies older news over a newer auth event.
+describe('AuthProvider session state', () => {
+  let authStateCallback;
+  let appStateHandler;
+
+  function Both() {
+    const { user, loading, passwordRecovery } = useAuth();
+    return (
+      <Text>
+        {loading ? 'loading' : (user ? `user:${user.id}` : 'signed-out')}
+        {passwordRecovery ? ' recovery' : ''}
+      </Text>
+    );
+  }
+
+  beforeEach(async () => {
+    jest.clearAllMocks();
+    await AsyncStorage.clear();
+    supabase.auth.onAuthStateChange.mockImplementation((cb) => {
+      authStateCallback = cb;
+      return { data: { subscription: { unsubscribe: jest.fn() } } };
+    });
+    Linking.getInitialURL.mockResolvedValue(null);
+    const { AppState } = require('react-native');
+    jest.spyOn(AppState, 'addEventListener').mockImplementation((_, fn) => {
+      appStateHandler = fn;
+      return { remove: jest.fn() };
+    });
+  });
+
+  afterEach(() => { jest.restoreAllMocks(); });
+
+  test('SIGNED_OUT ends password recovery', async () => {
+    supabase.auth.getSession.mockResolvedValue({ data: { session: { user: { id: 'u1' } } } });
+    const { getByText } = render(<AuthProvider><Both /></AuthProvider>);
+    await waitFor(() => expect(getByText('user:u1')).toBeTruthy());
+
+    act(() => { authStateCallback('PASSWORD_RECOVERY', { user: { id: 'u1' } }); });
+    await waitFor(() => expect(getByText('user:u1 recovery')).toBeTruthy());
+
+    act(() => { authStateCallback('SIGNED_OUT', null); });
+    await waitFor(() => expect(getByText('signed-out')).toBeTruthy());
+  });
+
+  test('a restore that resolves after a newer SIGNED_OUT does not sign back in', async () => {
+    supabase.auth.getSession.mockResolvedValueOnce({ data: { session: { user: { id: 'u1' } } } });
+    const { getByText } = render(<AuthProvider><Both /></AuthProvider>);
+    await waitFor(() => expect(getByText('user:u1')).toBeTruthy());
+
+    let resolveSlow;
+    supabase.auth.getSession.mockImplementationOnce(() => new Promise((r) => { resolveSlow = r; }));
+    act(() => { appStateHandler('active'); });
+    act(() => { authStateCallback('SIGNED_OUT', null); });
+    await waitFor(() => expect(getByText('signed-out')).toBeTruthy());
+
+    await act(async () => { resolveSlow({ data: { session: { user: { id: 'u1' } } } }); });
+    expect(getByText('signed-out')).toBeTruthy();
+  });
+
+  test('foreground events while a restore is in flight share it (single-flight)', async () => {
+    supabase.auth.getSession.mockResolvedValueOnce({ data: { session: { user: { id: 'u1' } } } });
+    const { getByText } = render(<AuthProvider><Both /></AuthProvider>);
+    await waitFor(() => expect(getByText('user:u1')).toBeTruthy());
+    const before = supabase.auth.getSession.mock.calls.length;
+
+    let resolveSlow;
+    supabase.auth.getSession.mockImplementationOnce(() => new Promise((r) => { resolveSlow = r; }));
+    act(() => { appStateHandler('active'); appStateHandler('active'); appStateHandler('active'); });
+    expect(supabase.auth.getSession.mock.calls.length).toBe(before + 1);
+
+    await act(async () => { resolveSlow({ data: { session: { user: { id: 'u1' } } } }); });
+  });
+});
