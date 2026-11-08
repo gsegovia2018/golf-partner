@@ -118,6 +118,16 @@ export function isTransportError(error) {
   return false;
 }
 
+// A write was given up on (recordSyncFailure has logged it). Set by every drop
+// site and read at the end of drainOnce: a queue that emptied because a write
+// was DROPPED must not read 'idle' — that would tell the user it was saved.
+let _droppedInPass = false;
+
+function noteDropped() {
+  _droppedInPass = true;
+  _setSyncStatus('error');
+}
+
 // Exported for unit testing the mutation → upsertPlayer field mapping.
 export async function drainLibrary(libraryMuts) {
   // Library mutations (player.upsertLibrary) drain independently; no merge.
@@ -139,7 +149,7 @@ export async function drainLibrary(libraryMuts) {
           captureException(error, { op: 'rpc.call', fn: m.fn, drop: 'permanent' });
           await recordSyncFailure(entry.tournamentId, { entry, error });
           await syncQueue.drop(entry.id);
-          _setSyncStatus('error');
+          noteDropped();
           continue;
         }
 
@@ -149,12 +159,12 @@ export async function drainLibrary(libraryMuts) {
         // drop. Dropping here silently loses the user's queued write.
         if (isTransportError(error)) throw error;
 
-        // Recoverable CODED failure the server actively returned: expired
-        // session (PGRST301/JWT), 401/403, or any unrecognized code. Bump the
-        // poison counter — a stuck credential that never recovers must NOT
-        // retry forever (that is what wedged the whole pipeline: a stuck
-        // rpc.call throwing on every pass, aborting drainOnce before any
-        // tournament could drain).
+        // Recoverable CODED failure the server actively returned that is not
+        // transport (an expired session — PGRST301/JWT, 401/403 — is, and was
+        // rethrown above to retry forever): any code this file does not
+        // recognize. Bump the poison counter so an entry the server keeps
+        // rejecting for a reason we cannot name is eventually dropped and
+        // surfaced, rather than retried forever.
         const attempts = await syncQueue.incrementAttempts(entry.id);
         if (attempts >= RECOVERABLE_ATTEMPT_CAP) {
           captureException(error, {
@@ -162,7 +172,7 @@ export async function drainLibrary(libraryMuts) {
           });
           await recordSyncFailure(entry.tournamentId, { entry, error });
           await syncQueue.drop(entry.id);
-          _setSyncStatus('error');
+          noteDropped();
           continue;
         }
         // Under the cap: leave the entry queued and let scheduleSync's
@@ -232,7 +242,7 @@ export async function drainTournament(tournamentId, entries) {
         });
         await recordSyncFailure(tournamentId, { entry, error });
         await syncQueue.drop(entry.id);
-        _setSyncStatus('error');
+        noteDropped();
         continue;
       }
 
@@ -249,7 +259,7 @@ export async function drainTournament(tournamentId, entries) {
         });
         await recordSyncFailure(tournamentId, { entry, error });
         await syncQueue.drop(entry.id);
-        _setSyncStatus('error');
+        noteDropped();
         continue;
       }
 
@@ -351,7 +361,24 @@ export async function drainTournament(tournamentId, entries) {
   }
 }
 
+// The setup queue's status (tournamentStore's `_setSyncStatus`):
+//
+//   idle     queue empty, and the last pass dropped nothing
+//   pending  entries queued and no drain running (offline, or left over)
+//   syncing  a drain pass is running
+//   error    a pass failed recoverably (entries stay queued, backoff retry
+//            scheduled), or dropped a write as permanent / poison. A drop
+//            stays 'error' until a later pass that drops nothing ends idle or
+//            pending; the dropped write itself is in recordSyncFailure's log.
+//
+//   idle|pending|error -> syncing   a drain starts (non-empty queue)
+//   any                -> idle      a drain finds the queue empty
+//   syncing            -> idle      everything landed
+//   syncing            -> pending   something queued mid-pass is left over
+//   syncing            -> error     a recoverable failure, or a drop
+//   any                -> pending|idle  connectivity lost (_markPendingOrIdle)
 async function drainOnce() {
+  _droppedInPass = false;
   const all = await syncQueue.all();
   if (all.length === 0) {
     _setSyncStatus('idle');
@@ -410,12 +437,9 @@ async function drainOnce() {
   if (drainFailure) throw drainFailure;
 
   const remaining = await syncQueue.all();
-  if (remaining.length === 0) {
-    await _setLastSyncAt(Date.now());
-    _setSyncStatus('idle');
-  } else {
-    _setSyncStatus('pending');
-  }
+  if (remaining.length === 0) await _setLastSyncAt(Date.now());
+  if (_droppedInPass) _setSyncStatus('error');
+  else _setSyncStatus(remaining.length === 0 ? 'idle' : 'pending');
 }
 
 // "pending" should only mean "there's something waiting to sync".
