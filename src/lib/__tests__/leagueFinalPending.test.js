@@ -5,7 +5,10 @@ import {
 } from '../leagueFinalPending';
 
 jest.mock('../../store/leagueStore', () => ({ recordLeagueFinal: jest.fn() }));
-jest.mock('../../store/syncWorker', () => ({ onSyncDrained: jest.fn() }));
+jest.mock('../../store/syncWorker', () => ({
+  isTransportError: jest.requireActual('../../store/syncWorker').isTransportError,
+  onSyncDrained: jest.fn(),
+}));
 const { recordLeagueFinal } = require('../../store/leagueStore');
 
 const entry = { leagueId: 'L1', tournamentId: 't1', strokes: { u1: 0, u2: 3 } };
@@ -27,6 +30,14 @@ describe('pending league Final link', () => {
     expect(isRetryableFinalError(fk)).toBe(true);
     expect(isRetryableFinalError(offline)).toBe(true);
     expect(isRetryableFinalError(refused)).toBe(false);
+  });
+
+  test('retries what syncWorker calls transport: 5xx, 429, expired session', () => {
+    expect(isRetryableFinalError({ message: 'Bad gateway', status: 502 })).toBe(true);
+    expect(isRetryableFinalError({ message: 'Too many', code: '429' })).toBe(true);
+    expect(isRetryableFinalError({ message: 'JWT expired', code: 'PGRST301' })).toBe(true);
+    expect(isRetryableFinalError({ message: 'conn', code: '08006' })).toBe(true);
+    expect(isRetryableFinalError({ message: 'Not an admin', code: 'P0001' })).toBe(false);
   });
 
   test('keeps the entry when the FK is not satisfied yet, or offline', async () => {

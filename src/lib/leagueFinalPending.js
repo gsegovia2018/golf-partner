@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppState } from 'react-native';
 import { recordLeagueFinal } from '../store/leagueStore';
-import { onSyncDrained } from '../store/syncWorker';
+import { isTransportError, onSyncDrained } from '../store/syncWorker';
 
 // Starting a League Final creates the tournament through the sync queue, so
 // its `tournaments` row may not exist on the server when record_league_final
@@ -35,9 +35,10 @@ async function write(list) {
   subs.forEach((fn) => { try { fn(list); } catch { /* ignore */ } });
 }
 
-// Offline, or the tournament row has not reached the server yet.
+// Offline, the tournament row has not reached the server yet, or anything the
+// sync worker treats as transport (5xx, 429, an expired session, no verdict).
 export function isRetryableFinalError(e) {
-  return !!e?.offline || e?.code === FK_VIOLATION
+  return !!e?.offline || e?.code === FK_VIOLATION || isTransportError(e)
     || /league_finals_tournament_id_fkey/.test(e?.message ?? '');
 }
 
