@@ -1,3 +1,5 @@
+import { isActiveAdmin, isOnBoard } from '../store/leagueMembership';
+import { isVoid } from '../store/leagueCardPhase';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator,
@@ -122,7 +124,7 @@ export default function LeagueSettingsScreen({ navigation, route }) {
 
   // The public board link, for admins: the token (created on first ask) while
   // it is on. Loaded once the snapshot says I'm an admin.
-  const amAdmin = !!data?.members?.some((m) => m.userId === meId && !m.leftAt && m.role === 'admin');
+  const amAdmin = !!data?.members?.some((m) => m.userId === meId && isActiveAdmin(m));
   useEffect(() => {
     if (!amAdmin || board) return undefined;
     let alive = true;
@@ -176,7 +178,7 @@ export default function LeagueSettingsScreen({ navigation, route }) {
 
   const { league } = data;
   const members = data.members.filter((m) => !m.spot);
-  const active = members.filter((m) => !m.leftAt);
+  const active = members.filter(isOnBoard);
   const me = active.find((m) => m.userId === meId);
   const isAdmin = me?.role === 'admin';
   const archived = !!league.archivedAt;
@@ -563,7 +565,7 @@ export default function LeagueSettingsScreen({ navigation, route }) {
           visible={deleteOpen}
           leagueName={league.name}
           memberCount={active.length}
-          cardCount={data.cards.filter((c) => c.status !== 'void').length}
+          cardCount={data.cards.filter((c) => !isVoid(c)).length}
           hasFinal={!!data.final}
           canArchive={!archived}
           busy={deleteBusy}

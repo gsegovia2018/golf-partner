@@ -1,3 +1,4 @@
+import { isOnBoard } from '../store/leagueMembership';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, ScrollView, ActivityIndicator,
@@ -35,7 +36,7 @@ export default function LeagueFinalScreen({ navigation, route }) {
 
   const view = useMemo(() => {
     if (!data) return null;
-    const active = data.members.filter((m) => !m.leftAt);
+    const active = data.members.filter(isOnBoard);
     return { active, table: seasonTable(active, data.cardsByMonth, data.league.pointsTable,
       { participationPoints: data.league.participationPoints, format: data.league.format }) };
   }, [data]);

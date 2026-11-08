@@ -3,7 +3,7 @@
 // Stableford since docs/superpowers/plans/2026-10-13-league-review-followups.md (R1, R2);
 // medal play since docs/superpowers/plans/2026-10-15-league-medal-play.md.
 import { assignPlacements } from './leaderboardPlacement';
-import { needsApproval } from './leagueRules';
+import { countsTowardStandings } from './leagueCardPhase';
 import { formatNumber, t as i18nT } from '../i18n';
 
 export const DEFAULT_POINTS_TABLE = [500, 300, 190, 135, 110, 90, 75, 60, 45, 35, 25, 15];
@@ -90,7 +90,7 @@ export function monthResults(cards, members, pointsTable = DEFAULT_POINTS_TABLE,
   const best = new Map();
   const unrated = new Set();
   for (const c of cards ?? []) {
-    if (c?.status !== 'confirmed' || needsApproval(c)) continue;
+    if (!countsTowardStandings(c)) continue;
     const score = cardScore(c, format);
     if (score == null) {
       unrated.add(c.userId);

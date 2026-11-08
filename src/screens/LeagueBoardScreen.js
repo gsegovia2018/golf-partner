@@ -1,3 +1,5 @@
+import { isOnBoard } from '../store/leagueMembership';
+import { countsTowardStandings } from '../store/leagueCardPhase';
 import React, { useMemo, useState } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, ScrollView, ActivityIndicator,
@@ -62,11 +64,11 @@ export default function LeagueBoardScreen({ navigation, route }) {
   const view = useMemo(() => {
     if (!data) return null;
     const { league, members, cardsByMonth } = data;
-    const active = members.filter((m) => !m.leftAt);
+    const active = members.filter(isOnBoard);
     const table = seasonTable(active, cardsByMonth, league.pointsTable, { participationPoints: league.participationPoints, format: league.format });
     const last = lastScoredMonth(cardsByMonth);
     const scoredMonths = Object.keys(cardsByMonth)
-      .filter((m) => cardsByMonth[m].some((c) => c.status === 'confirmed' && !needsApproval(c)))
+      .filter((m) => cardsByMonth[m].some((c) => countsTowardStandings(c)))
       .sort().reverse().slice(0, 6);
     return { league, members, active, cardsByMonth, table, last, scoredMonths };
   }, [data]);

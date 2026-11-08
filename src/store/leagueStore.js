@@ -1,3 +1,4 @@
+import { MEMBER_STATE, memberState } from './leagueMembership';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 import * as ImageManipulator from 'expo-image-manipulator';
@@ -457,7 +458,7 @@ export async function getLeagueMonthMembers(leagueId, monthKey) {
     ),
   ]);
   return {
-    members: (memberRows ?? []).map((m) => rowToMember(m, leagueId)).filter((m) => !!m.joinedAt && !m.leftAt),
+    members: (memberRows ?? []).map((m) => rowToMember(m, leagueId)).filter((m) => memberState(m) === MEMBER_STATE.ACTIVE),
     cards: (cardRows ?? []).map(rowToCard).filter(takesMonth),
   };
 }

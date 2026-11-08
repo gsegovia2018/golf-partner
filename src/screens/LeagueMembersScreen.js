@@ -1,3 +1,4 @@
+import { isActiveAdmin, isOnBoard } from '../store/leagueMembership';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator, Share, Clipboard,
@@ -63,7 +64,7 @@ export default function LeagueMembersScreen({ navigation, route }) {
   const fail = (e) => ask({ title: t('common.error'), message: leagueErrorText(e) || t('league.membersMisc.wrong') });
   const lastConfirm = useRef(null);
 
-  const viewerIsAdmin = !!data?.members?.some((m) => m.userId === meId && m.role === 'admin' && !m.leftAt);
+  const viewerIsAdmin = !!data?.members?.some((m) => m.userId === meId && isActiveAdmin(m));
   useEffect(() => {
     if (!viewerIsAdmin) return undefined;
     let live = true;
@@ -104,7 +105,7 @@ export default function LeagueMembersScreen({ navigation, route }) {
   // Spots are listed under Invited, not as members.
   const members = data.members.filter((m) => !m.spot);
   const invitees = data.invitees ?? []; // absent in a cache written before invitees existed
-  const active = members.filter((m) => !m.leftAt);
+  const active = members.filter(isOnBoard);
   const me = active.find((m) => m.userId === meId);
   const isAdmin = me?.role === 'admin';
   // R10: an admin sets their own handicap only when no other active admin

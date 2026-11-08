@@ -1,6 +1,8 @@
 // Members admin (remove, release a claimed spot, new invite code): pure
 // helpers over the membership log plus the "seen" flags kept on this device.
 // The server decides everything; this only reads the log and words the result.
+import { isOnBoard } from './leagueMembership';
+import { isVoid } from './leagueCardPhase';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 // Claims still standing, oldest first. A spot's last log entry decides: a
@@ -12,7 +14,7 @@ export function activeSpotClaims(events, members) {
     if (!ev.inviteeId) continue;
     if (ev.kind === 'spot_claimed' || ev.kind === 'spot_released') latest.set(ev.inviteeId, ev);
   }
-  const activeIds = new Set((members ?? []).filter((m) => !m.leftAt).map((m) => m.userId));
+  const activeIds = new Set((members ?? []).filter(isOnBoard).map((m) => m.userId));
   return [...latest.values()]
     .filter((ev) => ev.kind === 'spot_claimed' && activeIds.has(ev.userId))
     .map((ev) => ({
@@ -40,7 +42,7 @@ export function claimForUser(claims, userId) {
 
 // Past cards that stay in the standings when a member is removed.
 export function pastCardCount(cards, userId) {
-  return (cards ?? []).filter((c) => c.userId === userId && c.status !== 'void').length;
+  return (cards ?? []).filter((c) => c.userId === userId && !isVoid(c)).length;
 }
 
 // Server hint -> catalogue key, null when the hint has no screen copy.

@@ -1,3 +1,4 @@
+import { isPosted } from '../store/leagueCardPhase';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, ScrollView, ActivityIndicator,
@@ -336,7 +337,7 @@ export default function LeagueValidateScreen({ navigation, route }) {
   // Once submitted, the server's score is the card's score; until then the
   // preview's (an estimate without the league handicap).
   const serverScored = serverCard?.points != null
-    && (serverCard.status === 'submitted' || serverCard.status === 'confirmed');
+    && isPosted(serverCard);
   const shownPoints = serverScored ? serverCard.points : card.points;
   // A medal league's value: strokes to par (the server's, else the preview's).
   const previewToPar = missing.length > 0 ? null : card.gross - (format === 'medal_net' ? playingHandicap : 0) - card.par;

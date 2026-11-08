@@ -1,5 +1,7 @@
 // League screens: presentational helpers (no I/O). Wording and number
 // formats live here so the Play tab, board and members screens agree.
+import { isOnBoard } from './leagueMembership';
+import { countsTowardStandings, isLive, isPosted, isVoid } from './leagueCardPhase';
 import {
   cardMonth, isMissed, needsApproval, deadlineInfo, takesMonth, canReschedule, canWithdraw, autoWithdrawAt,
   isMonthClosed, OFFAPP_NOTICE_HOURS, MAX_RESCHEDULES, POST_WINDOW_HOURS, madridDay, postOpensLater,
@@ -96,7 +98,7 @@ export function formatEuros(cents) {
 
 // Pot = paid members x entry fee (tracking only, D7).
 export function potCents(members, entryFeeCents) {
-  const paid = (members ?? []).filter((m) => m.feePaid && !m.leftAt).length;
+  const paid = (members ?? []).filter((m) => m.feePaid && isOnBoard(m)).length;
   return paid * (entryFeeCents ?? 0);
 }
 
@@ -104,7 +106,7 @@ export function potCents(members, entryFeeCents) {
 // in the season table refer to (same rule as seasonTable).
 export function lastScoredMonth(cardsByMonth) {
   return Object.keys(cardsByMonth ?? {}).sort().reverse()
-    .find((m) => (cardsByMonth[m] ?? []).some((c) => c.status === 'confirmed' && !needsApproval(c))) ?? null;
+    .find((m) => (cardsByMonth[m] ?? []).some((c) => countsTowardStandings(c))) ?? null;
 }
 
 // '+245 Sep' under a season row; '' when nothing scored yet or 0 earned.
@@ -202,8 +204,8 @@ export function cardStatus(card, now = new Date()) {
 // first; unscored after), then submitted, playing, announced, not posted, then nobody.
 export function monthRows(members, cardsByMonth, month, now = new Date(), format = 'stableford') {
   const cards = cardsByMonth?.[month] ?? [];
-  const rows = (members ?? []).filter((m) => !m.leftAt).map((m) => {
-    const card = cards.find((c) => c.userId === m.userId && c.status !== 'void') ?? null;
+  const rows = (members ?? []).filter(isOnBoard).map((m) => {
+    const card = cards.find((c) => c.userId === m.userId && !isVoid(c)) ?? null;
     return { member: m, card, ...cardStatus(card, now) };
   });
   const rank = (r) => (r.card ? STATUS_RANK[r.card.status] ?? 4 : 5);
@@ -216,7 +218,7 @@ export function monthRows(members, cardsByMonth, month, now = new Date(), format
 export function viewableCards(members, cardsByMonth, month, format = 'stableford') {
   return monthRows(members, cardsByMonth, month, new Date(), format)
     .map((r) => r.card)
-    .filter((c) => c && (c.status === 'confirmed' || c.status === 'submitted') && c.holes);
+    .filter((c) => c && isPosted(c) && c.holes);
 }
 
 const HOW_CONFIRMED = new Set(['partner', 'marker', 'qr', 'photo', 'official']);
@@ -241,8 +243,8 @@ function waitingReasonMsg(card) {
 // voided = no live card but a void one that still takes the month (pass them
 // as options.voidCards; cardsByMonth leaves void out).
 export function monthBoard(members, cardsByMonth, month, pointsTable, now = new Date(), { participationPoints = 0, voidCards = [], format = 'stableford' } = {}) {
-  const active = (members ?? []).filter((m) => !m.leftAt);
-  const cards = (cardsByMonth?.[month] ?? []).filter((c) => c.status !== 'void');
+  const active = (members ?? []).filter(isOnBoard);
+  const cards = (cardsByMonth?.[month] ?? []).filter((c) => !isVoid(c));
   // Best value first; a card without one after.
   const byPoints = (a, b) => compareScores(cardScore(a, format), cardScore(b, format), format);
   const bestCard = (userId, ok) => cards.filter((c) => c.userId === userId && ok(c)).sort(byPoints)[0] ?? null;
@@ -250,7 +252,7 @@ export function monthBoard(members, cardsByMonth, month, pointsTable, now = new 
   for (const r of monthResults(cards, active, pointsTable, { participationPoints, format })) {
     const member = (members ?? []).find((m) => m.userId === r.userId);
     if ((r.place == null && !r.unrated) || !member) continue;
-    const card = bestCard(r.userId, (c) => c.status === 'confirmed' && !needsApproval(c));
+    const card = bestCard(r.userId, (c) => countsTowardStandings(c));
     confirmed.push({
       member, card, place: r.place, isTie: r.isTie, unrated: !!r.unrated,
       netDifferential: r.netDifferential, cardScore: r.cardScore, cardPoints: r.cardPoints, seasonPoints: r.seasonPoints,
@@ -271,11 +273,11 @@ export function monthBoard(members, cardsByMonth, month, pointsTable, now = new 
     if (card && needsApproval(card)) awaiting.push({ member, card });
     else if (card && isMissed(card, now)) missed.push({ member, card });
     else if (card?.status === 'submitted') waiting.push({ member, card, reasonMsg: waitingReasonMsg(card) });
-    else if (card?.status === 'playing' || card?.status === 'announced') onCourse.push({ member, card });
+    else if (isLive(card)) onCourse.push({ member, card });
     else {
       // An admin's void (or a played-after-withdraw card) still takes the month:
       // listed as voided, not as "no card yet".
-      const v = (voidCards ?? []).find((c) => c.userId === member.userId && c.status === 'void'
+      const v = (voidCards ?? []).find((c) => c.userId === member.userId && isVoid(c)
         && (c.monthKey ?? String(c.month ?? '').slice(0, 7)) === month && takesMonth(c));
       if (v) voided.push({ member, card: v });
       else noCard.push(member);
@@ -361,7 +363,7 @@ export function yourCardState(card, format = 'stableford') {
     if (isMedalFormat(format)) return c.toPar != null ? { key: 'league.scoring.score', params: { score: formatScore(c.toPar, format) } } : null;
     return c.points != null ? { key: 'league.scoring.pts', params: { points: formatPoints(c.points) } } : null;
   };
-  if (card.status === 'void') {
+  if (isVoid(card)) {
     if (!takesMonth(card)) return { kind: 'none' };
     return {
       kind: 'voided',
@@ -396,7 +398,7 @@ export function yourCardState(card, format = 'stableford') {
 export function myMonthCard(cardsByMonth, cards, month, userId) {
   const live = (cardsByMonth?.[month] ?? []).find((c) => c.userId === userId);
   if (live) return live;
-  return (cards ?? []).find((c) => c.userId === userId && c.monthKey === month && c.status === 'void' && takesMonth(c)) ?? null;
+  return (cards ?? []).find((c) => c.userId === userId && c.monthKey === month && isVoid(c) && takesMonth(c)) ?? null;
 }
 
 // The cards the card screen flicks through for a month: the board's live cards
@@ -408,10 +410,10 @@ export function monthCardsView(snapshot, month, viewerId, now = new Date()) {
   const { members, cardsByMonth, cards } = snapshot ?? {};
   const live = monthRows(members, cardsByMonth, month, now, snapshot?.league?.format).map((r) => r.card).filter(Boolean);
   const seen = new Set(live.map((c) => c.userId));
-  const active = new Set((members ?? []).filter((m) => !m.leftAt).map((m) => m.userId));
+  const active = new Set((members ?? []).filter(isOnBoard).map((m) => m.userId));
   const extra = [];
   for (const c of cards ?? []) {
-    if (c.status !== 'void' || c.monthKey !== month || seen.has(c.userId) || !active.has(c.userId)) continue;
+    if (!isVoid(c) || c.monthKey !== month || seen.has(c.userId) || !active.has(c.userId)) continue;
     const own = c.userId === viewerId && (c.voidKind === 'withdrawn' || c.voidKind === 'auto_withdrawn');
     if (!takesMonth(c) && !own) continue;
     seen.add(c.userId);
@@ -460,7 +462,7 @@ export function voidReasonText(reasonLabel, note) {
 // so the screen hides the button.
 export function cardActions(card, viewer, league, now = new Date(), { when = (d) => d.toISOString(), clock = (d) => d.toISOString().slice(11, 16) } = {}) {
   // A card held on a spot (a player who hasn't joined) has no actions yet.
-  if (!card || card.spot || card.status === 'void' || league?.archivedAt) return [];
+  if (!card || card.spot || isVoid(card) || league?.archivedAt) return [];
   const { isOwner, isAdmin, otherAdmin } = viewer ?? {};
   const monthKey = String(card.monthKey ?? card.month ?? '').slice(0, 7);
   const closed = monthKey ? isMonthClosed(monthKey, now) : false;
@@ -468,7 +470,7 @@ export function cardActions(card, viewer, league, now = new Date(), { when = (d)
   const items = [];
   const nowMs = new Date(now).getTime();
   const teeMs = card.teeTime ? new Date(card.teeTime).getTime() : NaN;
-  const live = card.status === 'announced' || card.status === 'playing';
+  const live = isLive(card);
 
   if (isOwner && card.source === 'offapp' && card.status === 'announced') {
     const enabled = canReschedule(card, now) && !closed;
@@ -593,7 +595,7 @@ export function standingCells(standing, { month, current }) {
 export function monthLine(snapshot, userId, now = new Date()) {
   if (snapshot.league.archivedAt) return null;
   const monthKey = currentMonthKey(now);
-  const card = (snapshot.cardsByMonth?.[monthKey] ?? []).find((c) => c.userId === userId && c.status !== 'void') ?? null;
+  const card = (snapshot.cardsByMonth?.[monthKey] ?? []).find((c) => c.userId === userId && !isVoid(c)) ?? null;
   const left = daysLeftInMonth(now);
   if (!card) {
     return left === 0
@@ -648,7 +650,7 @@ export const stepParticipation = (value, direction) => Math.max(0, (Number(value
 // leagueStore.getLeague returns and caches).
 export function leagueSummary(snapshot, meId, now = new Date()) {
   const { league, members, cardsByMonth } = snapshot;
-  const table = seasonTable((members ?? []).filter((m) => !m.leftAt), cardsByMonth, league.pointsTable,
+  const table = seasonTable((members ?? []).filter(isOnBoard), cardsByMonth, league.pointsTable,
     { participationPoints: league.participationPoints, format: league.format });
   const position = positionMessage(table, meId, cardsByMonth);
   // The month line shows from the first day, standings or not: the Home
@@ -761,7 +763,7 @@ export function homeAction(snapshot, meId, now = new Date()) {
   if (!league || league.archivedAt) return { kind: 'open' };
   const card = myMonthCard(snapshot.cardsByMonth, snapshot.cards, currentMonthKey(now), meId);
   if (!card) return seasonPhase(league, now) ? { kind: 'open' } : { kind: 'play' };
-  if (card.status === 'void' || isMissed(card, now) || needsApproval(card)) return { kind: 'open' };
+  if (isVoid(card) || isMissed(card, now) || needsApproval(card)) return { kind: 'open' };
   const offApp = card.source === 'offapp';
   if (card.status === 'announced' && offApp) {
     return postOpensLater(card, now) ? { kind: 'open' } : { kind: 'post', cardId: card.id };
