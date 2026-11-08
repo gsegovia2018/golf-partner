@@ -54,6 +54,7 @@ import LeagueCardsList from '../components/league/LeagueCardsList';
 import { useT, t as translate, t as tNow, formatNumber, formatDate } from '../i18n';
 import { applyFinalStrokes, finalStrokeList, finalStrokesRecord } from '../store/leagueFinal';
 import { circleText } from '../theme/circleText';
+import useWizard from '../hooks/useWizard';
 
 // Deep green used for the Review hero band — fixed in both themes so white
 // hero text always has strong contrast.
@@ -133,7 +134,7 @@ export default function SetupScreen({ navigation, route }) {
     ...(isGame ? GAME_DEFAULT_SETTINGS : DEFAULT_SETTINGS),
     ...settingsPatch,
   }));
-  const [rawStep, setStep] = useState(() => initialStepIndex(initialSteps, route?.params?.initialStep));
+  const initialStep = initialStepIndex(initialSteps, route?.params?.initialStep);
   const [postCreateInvite, setPostCreateInvite] = useState({
     visible: false,
     loading: false,
@@ -210,7 +211,6 @@ export default function SetupScreen({ navigation, route }) {
     : [];
   // A switch already on (the board's "Play with the app") waits for the list.
   const leagueChecking = leagueCheckingLeagues || (leagueListMode && leagueOn && leagueStatus.loading);
-  const startBusyRef = useRef(false);
   const t = useT();
 
   // The league Final (LeagueFinalScreen): { leagueId, strokes by user id }.
@@ -235,8 +235,12 @@ export default function SetupScreen({ navigation, route }) {
     () => wizardSteps(kind, players.length, { showTeamsStep }),
     [kind, players.length, showTeamsStep],
   );
-  const step = Math.max(0, Math.min(rawStep, steps.length - 1));
-  const stepKey = steps[step];
+  // One Start at a time: a league Start waits on the network, and a second
+  // tap must not announce (or create) twice; Back is dead while it runs.
+  const wizard = useWizard({
+    steps, initial: initialStep, onFinish: startGame, onExit: () => navigation.goBack(),
+  });
+  const { step, stepKey } = wizard;
 
   // Whenever the player count makes the chosen scoring mode invalid, fall
   // back to a mode that is always valid for the current roster.
@@ -494,18 +498,6 @@ export default function SetupScreen({ navigation, route }) {
       const msg = err?.message ?? t('setup.screen.shareError');
       if (Platform.OS === 'web') window.alert(msg);
       else Alert.alert(t('setup.screen.error'), msg);
-    }
-  }
-
-  // One Start at a time: a league Start waits on the network, and a second
-  // tap must not announce (or create) twice.
-  async function handleStart() {
-    if (startBusyRef.current) return;
-    startBusyRef.current = true;
-    try {
-      await startGame();
-    } finally {
-      startBusyRef.current = false;
     }
   }
 
@@ -768,23 +760,14 @@ export default function SetupScreen({ navigation, route }) {
 
   // ---- Wizard navigation -------------------------------------------------
 
-  function handleBack() {
-    // Step 0's back exits the screen entirely; later steps go back one step.
-    if (step === 0) navigation.goBack();
-    else setStep((p) => p - 1);
-  }
-
-  function handleNext() {
-    if (stepKey === 'review') handleStart();
-    else setStep((p) => Math.min(p + 1, steps.length - 1));
-  }
-
-  function goToStep(key) {
-    const idx = steps.indexOf(key);
-    if (idx >= 0) setStep(idx);
-  }
+  // Step 0's back exits the screen entirely; later steps go back one step.
+  // Next on Review starts the game (wizard.next → startGame).
+  const handleBack = wizard.back;
+  const handleNext = wizard.next;
+  const goToStep = wizard.goTo;
 
   const isLastStep = stepKey === 'review';
+
   const nextEnabled = isStepValid(stepKey, { players, rounds })
     && (!isLastStep || (canStart && !leagueChecking));
   const nextLabel = isLastStep
