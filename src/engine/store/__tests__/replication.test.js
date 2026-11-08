@@ -298,6 +298,9 @@ describe('push', () => {
       expect((await mine('tB')).pending).toBe(false);
       expect(tACards()).toHaveLength(tABefore);
       expect(getSyncStatus()).toBe('error');
+      // Per game: tA's failure is not tB's.
+      expect(getSyncStatus('tA')).toBe('error');
+      expect(getSyncStatus('tB')).toBe('idle');
       expect(JSON.parse(memory.map.get('@cards:pending'))).toEqual(['tA']);
     } finally {
       jest.useRealTimers();
@@ -446,6 +449,15 @@ describe('blocked by setup', () => {
 });
 
 describe('pull', () => {
+  // A select that fails however it is filtered.
+  const failingSelect = () => {
+    const q = {
+      eq: () => q,
+      then: (ok, ko) => Promise.resolve({ data: null, error: { message: 'read down', code: 'PGRST000' } }).then(ok, ko),
+    };
+    return q;
+  };
+
   it('S5: seven holes of a peer card land in one go, with one notification for the round', async () => {
     const holes = {};
     for (let h = 3; h <= 9; h += 1) holes[h] = { v: 1, entries: { p1: 4, p2: 5 }, ts: 1000 + h };
@@ -482,6 +494,51 @@ describe('pull', () => {
 
     expect(memory.map.has(cardKeys.peer(TID, RID, 'dev-me'))).toBe(false);
     expect(getRoundState(TID, RID).cardsByAuthor['dev-me'].holes[3].entries.p1).toBe(5);
+  });
+
+  it('a failed pull stays an error through a push that lands, until a pull succeeds', async () => {
+    silenceReporting();
+    const realFrom = fake.client.from;
+    let failReads = true;
+    fake.client.from = (table) => {
+      const builder = realFrom(table);
+      if (!failReads) return builder;
+      return { ...builder, select: failingSelect };
+    };
+
+    expect(await pull(TID)).toBe(false);
+    expect(getSyncStatus()).toBe('error');
+    expect(getSyncStatus(TID)).toBe('error');
+    expect(getLastError(TID).message).toBe('read down');
+
+    // Another game's push landing refreshes the status; it must not paint
+    // the failed read idle.
+    await setDraftEntry('tB', RID, 3, 'p1', 5);
+    await publishHole('tB', RID, 3, 1000);
+    await pushAll();
+    expect(getSyncStatus('tB')).toBe('idle');
+    expect(getSyncStatus(TID)).toBe('error');
+    expect(getSyncStatus()).toBe('error');
+
+    failReads = false;
+    expect(await pull(TID)).toBe(true);
+    expect(getSyncStatus(TID)).toBe('idle');
+    expect(getSyncStatus()).toBe('idle');
+    expect(getLastError(TID)).toBeNull();
+  });
+
+  it('leaving the game drops its failed pull from the status', async () => {
+    silenceReporting();
+    const realFrom = fake.client.from;
+    fake.client.from = (table) => ({
+      ...realFrom(table),
+      select: failingSelect,
+    });
+    openLive(TID);
+    await pull(TID);
+    expect(getSyncStatus()).toBe('error');
+    closeLive();
+    expect(getSyncStatus()).toBe('idle');
   });
 
   it('restricts to one round when a roundId is given', async () => {
