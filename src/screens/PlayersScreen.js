@@ -33,15 +33,10 @@ import { parseHandicapIndex } from '../lib/handicap';
 import { shouldHandleStoreChange } from '../lib/navigationFocus';
 import { leagueLocksForRound } from '../store/leagueSetup';
 import { circleText } from '../theme/circleText';
-
-async function confirmDialog(title, message, confirmLabel = translate('setup.players.remove')) {
-  if (Platform.OS === 'web') return window.confirm(`${title}\n\n${message}`);
-  return new Promise((resolve) => Alert.alert(
-    title, message,
-    [{ text: translate('setup.players.cancel'), style: 'cancel', onPress: () => resolve(false) },
-     { text: confirmLabel, style: 'destructive', onPress: () => resolve(true) }],
-  ));
-}
+import useAutosave from '../hooks/useAutosave';
+import SaveStatusPill from '../components/SaveStatusPill';
+import ConfirmModal, { useConfirm } from './home/ConfirmModal';
+import { makeStyles as makeHomeStyles } from './home/homeStyles';
 
 async function updateMemberRole(tournamentId, userId, role) {
   const { error } = await supabase
@@ -78,6 +73,8 @@ export default function PlayersScreen({ navigation, route }) {
   const { theme } = useTheme();
   const { user } = useAuth();
   const s = makeStyles(theme);
+  const confirmStyles = useMemo(() => makeHomeStyles(theme), [theme]);
+  const { confirm, confirmState, resolveConfirm } = useConfirm();
   const tabBarScroll = useTabBarScroll();
   const tabBarClearance = useTabBarClearance();
   const initialTournament = useMemo(() => getTournamentSnapshot(tournamentId), [tournamentId]);
@@ -88,12 +85,16 @@ export default function PlayersScreen({ navigation, route }) {
   const [loadError, setLoadError] = useState(null);
   const [editPlayers, setEditPlayers] = useState(() => editablePlayersFromTournament(initialTournament));   // [{ id, name, handicap: string, user_id }]
   const [rounds, setRounds] = useState(() => editableRoundsFromTournament(initialTournament));
-  const [saveState, setSaveState] = useState('idle');   // idle | saving | saved | error
+  // idle | saving | saved | error. Saves run one at a time and the latest
+  // one owns the status; a save still pending on unmount is dropped.
+  const { status: saveState, schedule: scheduleSave } = useAutosave();
   const [inviting, setInviting] = useState(false);
   const [leaving, setLeaving] = useState(false);
-  const [roleBusyId, setRoleBusyId] = useState(null);
-  const [releasingId, setReleasingId] = useState(null);
-  const [removingId, setRemovingId] = useState(null);
+  // One action at a time per member (role / release / remove), keyed by
+  // userId (or `roster:<playerId>` for a roster slot). The ref is the guard,
+  // held from the confirm on; the state ({ [key]: kind }) drives the spinners.
+  const memberBusyRef = useRef(new Set());
+  const [memberBusy, setMemberBusy] = useState({});
   const [modePrompt, setModePrompt] = useState(null);
   const [removeModePrompt, setRemoveModePrompt] = useState(null);
   // Friend-chooser sheet for linking a local roster slot to an app account.
@@ -101,25 +102,13 @@ export default function PlayersScreen({ navigation, route }) {
   const [friends, setFriends] = useState([]);
   const [friendsLoading, setFriendsLoading] = useState(false);
   const tournamentRef = useRef(null);
-  const saveTimeoutRef = useRef(null);
   const skipNextSaveRef = useRef(false);
   const hasLoadedOnceRef = useRef(!!initialTournament);
   const isMountedRef = useRef(true);
 
-  // The debounced autosave below schedules a setTimeout whose async callback
-  // calls setState/Alert. If the screen unmounts before the timer fires, or
-  // while the callback's awaits are still in flight, those calls would hit
-  // an unmounted component. Clear the pending timer on unmount and gate the
-  // callback's setState/Alert calls behind isMountedRef.
   useEffect(() => {
     isMountedRef.current = true;
-    return () => {
-      isMountedRef.current = false;
-      if (saveTimeoutRef.current) {
-        clearTimeout(saveTimeoutRef.current);
-        saveTimeoutRef.current = null;
-      }
-    };
+    return () => { isMountedRef.current = false; };
   }, []);
 
   const load = useCallback(async () => {
@@ -290,10 +279,7 @@ export default function PlayersScreen({ navigation, route }) {
   useEffect(() => {
     if (skipNextSaveRef.current) { skipNextSaveRef.current = false; return; }
     if (!tournamentRef.current) return;
-    if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
-    setSaveState('saving');
-    saveTimeoutRef.current = setTimeout(async () => {
-      saveTimeoutRef.current = null;
+    scheduleSave(async () => {
       // A genuinely invalid handicap (garbage, out of range) must never be
       // silently persisted as 0 — that badly skews net scoring. Block the
       // whole autosave (keeping the last-synced value on the server) until
@@ -304,93 +290,86 @@ export default function PlayersScreen({ navigation, route }) {
         const r = parseHandicapIndex(p.handicap);
         return !r.ok && r.reason === 'invalid';
       });
-      if (hasInvalidHandicap) {
-        if (isMountedRef.current) setSaveState('error');
-        return;
+      if (hasInvalidHandicap) return false;
+      const builtPlayers = editPlayers.map((p) => {
+        const r = parseHandicapIndex(p.handicap);
+        return { ...p, handicap: r.ok ? r.value : 0 };
+      });
+      const builtRounds = rounds.map((r) => ({
+        ...r,
+        playerHandicaps: Object.fromEntries(
+          Object.entries(r.playerHandicaps).map(([id, v]) => [id, parseInt(v, 10) || 0]),
+        ),
+        manualHandicaps: { ...(r.manualHandicaps ?? {}) },
+        playerIndexes: Object.fromEntries(
+          Object.entries(r.playerIndexes ?? {}).map(([id, v]) => [id, Number(v) || 0]),
+        ),
+      }));
+      const baseId = tournamentRef.current?.id;
+      let t = (baseId && (await readLocal(baseId))) || tournamentRef.current;
+      for (const r of builtRounds) {
+        const prevRound = t.rounds.find((pr) => pr.id === r.id);
+        if (!prevRound) continue;
+        for (const [pid, v] of Object.entries(r.playerHandicaps)) {
+          const before = prevRound.playerHandicaps?.[pid];
+          if (before === v) continue;
+          t = await mutate(t, { type: 'handicap.set', roundId: r.id, playerId: pid, handicap: v });
+        }
+        for (const [pid, v] of Object.entries(r.playerIndexes)) {
+          const before = prevRound.playerIndexes?.[pid];
+          if (before === v) continue;
+          t = await mutate(t, { type: 'index.set', roundId: r.id, playerId: pid, index: v });
+        }
       }
-      try {
-        const builtPlayers = editPlayers.map((p) => {
-          const r = parseHandicapIndex(p.handicap);
-          return { ...p, handicap: r.ok ? r.value : 0 };
+      // Roster edits (base handicap, and any friend-link user_id/avatar_url
+      // patched via pickFriendForSlot) go through tournament.updatePlayer —
+      // NOT tournament.updateProfile, whose patch only ever reaches
+      // tournaments.props (players live in the normalized game_players
+      // table and would be silently invisible to reads otherwise). Round
+      // fields (playerTees from handleRoundTeesChange, plus the
+      // handicaps/indexes already stamped above) go through round.upsert.
+      //
+      // Patch ONLY the fields this screen owns, and only when they differ
+      // from the freshly-read local copy — the same owned-fields rule
+      // mutationWrites.js applies to round.upsert. Pushing the whole
+      // editPlayers row here re-asserted a stale snapshot of every OTHER
+      // field (a rename from another device, a claim's user_id) on every
+      // debounced save, reverting concurrent edits roster-wide.
+      for (const p of builtPlayers) {
+        const fresh = (t.players ?? []).find((x) => x.id === p.id);
+        if (!fresh) continue;
+        const patch = {};
+        if (p.handicap !== fresh.handicap) patch.handicap = p.handicap;
+        // Friend-link: pickFriendForSlot only ever SETS user_id (unlinking
+        // goes through the release RPC, never this autosave), so a missing
+        // user_id here is just a stale view of a claim made elsewhere and
+        // must not be written back as a clear.
+        if (p.user_id && p.user_id !== fresh.user_id) {
+          patch.user_id = p.user_id;
+          patch.avatar_url = p.avatar_url ?? null;
+        }
+        if (Object.keys(patch).length === 0) continue;
+        t = await mutate(t, { type: 'tournament.updatePlayer', playerId: p.id, patch });
+      }
+      // isNew tells mutationWrites.js whether this round already exists on
+      // the server — see EditTournamentScreen's matching comment. This
+      // screen never adds rounds, so it's always false in practice, but is
+      // still derived from the pre-edit snapshot rather than hardcoded, so
+      // a future round-adding feature here stays covered automatically.
+      for (let i = 0; i < builtRounds.length; i++) {
+        const isNew = !t.rounds?.some((r) => r.id === builtRounds[i].id);
+        t = await mutate(t, {
+          type: 'round.upsert', roundId: builtRounds[i].id, roundIndex: i, round: builtRounds[i], isNew,
         });
-        const builtRounds = rounds.map((r) => ({
-          ...r,
-          playerHandicaps: Object.fromEntries(
-            Object.entries(r.playerHandicaps).map(([id, v]) => [id, parseInt(v, 10) || 0]),
-          ),
-          manualHandicaps: { ...(r.manualHandicaps ?? {}) },
-          playerIndexes: Object.fromEntries(
-            Object.entries(r.playerIndexes ?? {}).map(([id, v]) => [id, Number(v) || 0]),
-          ),
-        }));
-        const baseId = tournamentRef.current?.id;
-        let t = (baseId && (await readLocal(baseId))) || tournamentRef.current;
-        for (const r of builtRounds) {
-          const prevRound = t.rounds.find((pr) => pr.id === r.id);
-          if (!prevRound) continue;
-          for (const [pid, v] of Object.entries(r.playerHandicaps)) {
-            const before = prevRound.playerHandicaps?.[pid];
-            if (before === v) continue;
-            t = await mutate(t, { type: 'handicap.set', roundId: r.id, playerId: pid, handicap: v });
-          }
-          for (const [pid, v] of Object.entries(r.playerIndexes)) {
-            const before = prevRound.playerIndexes?.[pid];
-            if (before === v) continue;
-            t = await mutate(t, { type: 'index.set', roundId: r.id, playerId: pid, index: v });
-          }
-        }
-        // Roster edits (base handicap, and any friend-link user_id/avatar_url
-        // patched via pickFriendForSlot) go through tournament.updatePlayer —
-        // NOT tournament.updateProfile, whose patch only ever reaches
-        // tournaments.props (players live in the normalized game_players
-        // table and would be silently invisible to reads otherwise). Round
-        // fields (playerTees from handleRoundTeesChange, plus the
-        // handicaps/indexes already stamped above) go through round.upsert.
-        //
-        // Patch ONLY the fields this screen owns, and only when they differ
-        // from the freshly-read local copy — the same owned-fields rule
-        // mutationWrites.js applies to round.upsert. Pushing the whole
-        // editPlayers row here re-asserted a stale snapshot of every OTHER
-        // field (a rename from another device, a claim's user_id) on every
-        // debounced save, reverting concurrent edits roster-wide.
-        for (const p of builtPlayers) {
-          const fresh = (t.players ?? []).find((x) => x.id === p.id);
-          if (!fresh) continue;
-          const patch = {};
-          if (p.handicap !== fresh.handicap) patch.handicap = p.handicap;
-          // Friend-link: pickFriendForSlot only ever SETS user_id (unlinking
-          // goes through the release RPC, never this autosave), so a missing
-          // user_id here is just a stale view of a claim made elsewhere and
-          // must not be written back as a clear.
-          if (p.user_id && p.user_id !== fresh.user_id) {
-            patch.user_id = p.user_id;
-            patch.avatar_url = p.avatar_url ?? null;
-          }
-          if (Object.keys(patch).length === 0) continue;
-          t = await mutate(t, { type: 'tournament.updatePlayer', playerId: p.id, patch });
-        }
-        // isNew tells mutationWrites.js whether this round already exists on
-        // the server — see EditTournamentScreen's matching comment. This
-        // screen never adds rounds, so it's always false in practice, but is
-        // still derived from the pre-edit snapshot rather than hardcoded, so
-        // a future round-adding feature here stays covered automatically.
-        for (let i = 0; i < builtRounds.length; i++) {
-          const isNew = !t.rounds?.some((r) => r.id === builtRounds[i].id);
-          t = await mutate(t, {
-            type: 'round.upsert', roundId: builtRounds[i].id, roundIndex: i, round: builtRounds[i], isNew,
-          });
-        }
-        if (isMountedRef.current) setSaveState('saved');
-      } catch (err) {
-        if (isMountedRef.current) {
-          setSaveState('error');
-          const msg = err?.message ?? translate('setup.players.saveError');
-          if (Platform.OS === 'web') window.alert(msg);
-          else Alert.alert(translate('setup.players.saveFailed'), msg);
-        }
       }
-    }, 400);
-  }, [editPlayers, rounds]);
+    }, {
+      onError: (err) => {
+        const msg = err?.message ?? translate('setup.players.saveError');
+        if (Platform.OS === 'web') window.alert(msg);
+        else Alert.alert(translate('setup.players.saveFailed'), msg);
+      },
+    });
+  }, [editPlayers, rounds, scheduleSave]);
 
   // A saved round stamps every player's index into round.playerIndexes, so a
   // round still playing off the old base must follow the new one — otherwise
@@ -462,47 +441,64 @@ export default function PlayersScreen({ navigation, route }) {
     });
   }, []);
 
-  async function confirmRemove(row) {
-    const name = row.profile?.display_name || translate('setup.players.thisMember');
-    const confirmed = Platform.OS === 'web'
-      ? window.confirm(translate('setup.players.removeMemberMsg', { name }))
-      : await new Promise((resolve) => Alert.alert(
-          translate('setup.players.removeMemberTitle'), translate('setup.players.removeMemberMsg', { name }),
-          [{ text: translate('setup.players.cancel'), style: 'cancel', onPress: () => resolve(false) },
-           { text: translate('setup.players.remove'), style: 'destructive', onPress: () => resolve(true) }],
-        ));
-    if (!confirmed) return;
-    setRemovingId(row.userId);
+  // Runs one member action: confirm, then `run`, guarded so a second action
+  // on the same member (a double tap, or remove while a role change is in
+  // flight) is ignored until the first settles.
+  async function memberAction(key, kind, { ask, run, errorKey }) {
+    if (memberBusyRef.current.has(key)) return;
+    memberBusyRef.current.add(key);
     try {
-      await removeTournamentMember(tournamentId, row.userId);
-      await load();
+      if (!(await confirm(ask))) return;
+      setMemberBusy((prev) => ({ ...prev, [key]: kind }));
+      await run();
     } catch (err) {
-      Alert.alert(translate('setup.players.error'), err.message ?? translate('setup.players.removeMemberError'));
+      if (isMountedRef.current) {
+        Alert.alert(translate('setup.players.error'), err?.message ?? translate(errorKey));
+      }
     } finally {
-      setRemovingId(null);
+      memberBusyRef.current.delete(key);
+      if (isMountedRef.current) {
+        setMemberBusy((prev) => {
+          const next = { ...prev };
+          delete next[key];
+          return next;
+        });
+      }
     }
   }
 
-  async function releaseSlot(row, slot) {
+  function confirmRemove(row) {
+    const name = row.profile?.display_name || translate('setup.players.thisMember');
+    return memberAction(row.userId, 'remove', {
+      ask: {
+        title: translate('setup.players.removeMemberTitle'),
+        message: translate('setup.players.removeMemberMsg', { name }),
+        confirmLabel: translate('setup.players.remove'),
+        destructive: true,
+      },
+      run: async () => {
+        await removeTournamentMember(tournamentId, row.userId);
+        await load();
+      },
+      errorKey: 'setup.players.removeMemberError',
+    });
+  }
+
+  function releaseSlot(row, slot) {
     const name = slot?.name || row.profile?.display_name || translate('setup.players.thisPlayer');
-    const confirmed = Platform.OS === 'web'
-      ? window.confirm(translate('setup.players.releaseMsgWeb', { name }))
-      : await new Promise((resolve) => Alert.alert(
-          translate('setup.players.releaseTitle'),
-          translate('setup.players.releaseMsg', { name }),
-          [{ text: translate('setup.players.cancel'), style: 'cancel', onPress: () => resolve(false) },
-           { text: translate('setup.players.release'), style: 'destructive', onPress: () => resolve(true) }],
-        ));
-    if (!confirmed) return;
-    setReleasingId(row.userId);
-    try {
-      await releaseTournamentPlayer(tournamentId, slot.id);
-      await load();
-    } catch (err) {
-      Alert.alert(translate('setup.players.error'), err?.message ?? translate('setup.players.releaseError'));
-    } finally {
-      setReleasingId(null);
-    }
+    return memberAction(row.userId, 'release', {
+      ask: {
+        title: translate('setup.players.releaseTitle'),
+        message: translate(Platform.OS === 'web' ? 'setup.players.releaseMsgWeb' : 'setup.players.releaseMsg', { name }),
+        confirmLabel: translate('setup.players.release'),
+        destructive: true,
+      },
+      run: async () => {
+        await releaseTournamentPlayer(tournamentId, slot.id);
+        await load();
+      },
+      errorKey: 'setup.players.releaseError',
+    });
   }
 
   async function handleInvite() {
@@ -531,39 +527,32 @@ export default function PlayersScreen({ navigation, route }) {
     }
   }
 
-  async function changeRole(row) {
+  function changeRole(row) {
     const nextRole = row.role === 'editor' ? 'viewer' : 'editor';
     const name = row.profile?.display_name || translate('setup.players.thisMember');
     const roleWord = translate(`setup.players.roleWord.${nextRole}`);
-    const confirmed = Platform.OS === 'web'
-      ? window.confirm(translate('setup.players.changeRoleMsg', { name, role: roleWord }))
-      : await new Promise((resolve) => Alert.alert(
-          translate('setup.players.changeRoleTitle'), translate('setup.players.changeRoleMsg', { name, role: roleWord }),
-          [{ text: translate('setup.players.cancel'), style: 'cancel', onPress: () => resolve(false) },
-           { text: translate('setup.players.change'), onPress: () => resolve(true) }],
-        ));
-    if (!confirmed) return;
-    setRoleBusyId(row.userId);
-    try {
-      await updateMemberRole(tournamentId, row.userId, nextRole);
-      await load();
-    } catch (err) {
-      Alert.alert(translate('setup.players.error'), err?.message ?? translate('setup.players.roleError'));
-    } finally {
-      setRoleBusyId(null);
-    }
+    return memberAction(row.userId, 'role', {
+      ask: {
+        title: translate('setup.players.changeRoleTitle'),
+        message: translate('setup.players.changeRoleMsg', { name, role: roleWord }),
+        confirmLabel: translate('setup.players.change'),
+      },
+      run: async () => {
+        await updateMemberRole(tournamentId, row.userId, nextRole);
+        await load();
+      },
+      errorKey: 'setup.players.roleError',
+    });
   }
 
   async function leaveTournament() {
     if (leaving || !user?.id) return;
-    const confirmed = Platform.OS === 'web'
-      ? window.confirm(translate('setup.players.leaveMsg'))
-      : await new Promise((resolve) => Alert.alert(
-          translate('setup.players.leave'),
-          translate('setup.players.leaveMsg'),
-          [{ text: translate('setup.players.cancel'), style: 'cancel', onPress: () => resolve(false) },
-           { text: translate('setup.players.leaveConfirm'), style: 'destructive', onPress: () => resolve(true) }],
-        ));
+    const confirmed = await confirm({
+      title: translate('setup.players.leave'),
+      message: translate('setup.players.leaveMsg'),
+      confirmLabel: translate('setup.players.leaveConfirm'),
+      destructive: true,
+    });
     if (!confirmed) return;
     setLeaving(true);
     try {
@@ -590,25 +579,10 @@ export default function PlayersScreen({ navigation, route }) {
           <Text style={s.headerTitle}>{tx('setup.players.title')}</Text>
           {tournamentName ? <Text style={s.headerSubtitle} numberOfLines={1}>{tournamentName}</Text> : null}
         </View>
-        {saveState === 'idle' ? (
-          <View style={{ width: 64 }} />
-        ) : (
-          <View style={[
-            s.savePill,
-            saveState === 'error' && s.savePillError,
-            saveState === 'saved' && s.savePillSaved,
-          ]}>
-            <Feather
-              name={saveState === 'error' ? 'alert-circle' : saveState === 'saved' ? 'check' : 'loader'}
-              size={11}
-              color={saveState === 'error' ? theme.destructive : theme.text.muted}
-              style={{ marginRight: 4 }}
-            />
-            <Text style={[s.savePillText, saveState === 'error' && s.savePillTextError]}>
-              {saveState === 'error' ? tx('setup.players.saveFailed') : saveState === 'saved' ? tx('setup.players.saved') : tx('setup.players.saving')}
-            </Text>
-          </View>
-        )}
+        <SaveStatusPill
+          status={saveState}
+          labels={{ saving: tx('setup.players.saving'), saved: tx('setup.players.saved'), failed: tx('setup.players.saveFailed') }}
+        />
       </View>
 
       {loading ? (
@@ -701,17 +675,20 @@ export default function PlayersScreen({ navigation, route }) {
                   </TouchableOpacity>
                 )}
                 {!isViewer && editPlayers.length > 2 && (
-                  removingId === `roster:${p.id}`
+                  memberBusy[`roster:${p.id}`] === 'remove'
                     ? <ActivityIndicator color={theme.destructive} />
                     : (
                       <TouchableOpacity
-                        onPress={async () => {
-                          const ok = await confirmDialog(
-                            tx('setup.players.removePlayerTitle'),
-                            tx('setup.players.removePlayerMsg', { name: p.name }),
-                          );
-                          if (ok) applyRemovePlayer(p.id);
-                        }}
+                        onPress={() => memberAction(`roster:${p.id}`, 'remove', {
+                          ask: {
+                            title: tx('setup.players.removePlayerTitle'),
+                            message: tx('setup.players.removePlayerMsg', { name: p.name }),
+                            confirmLabel: tx('setup.players.remove'),
+                            destructive: true,
+                          },
+                          run: () => applyRemovePlayer(p.id),
+                          errorKey: 'setup.players.saveError',
+                        })}
                         style={s.removeBtn}
                         hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                         accessibilityLabel={tx('setup.players.removeFromGame', { name: p.name })}
@@ -722,7 +699,7 @@ export default function PlayersScreen({ navigation, route }) {
                 )}
                 {canManage && (
                   <View style={s.rowActions}>
-                    {roleBusyId === member.userId ? (
+                    {memberBusy[member.userId] === 'role' ? (
                       <ActivityIndicator color={theme.accent.primary} />
                     ) : (
                       <TouchableOpacity
@@ -735,7 +712,7 @@ export default function PlayersScreen({ navigation, route }) {
                       </TouchableOpacity>
                     )}
                     {findClaimedSlot(players, member.userId) && (
-                      releasingId === member.userId
+                      memberBusy[member.userId] === 'release'
                         ? <ActivityIndicator color={theme.accent.primary} />
                         : (
                           <TouchableOpacity
@@ -748,7 +725,7 @@ export default function PlayersScreen({ navigation, route }) {
                           </TouchableOpacity>
                         )
                     )}
-                    {removingId === member.userId
+                    {memberBusy[member.userId] === 'remove'
                       ? <ActivityIndicator color={theme.destructive} />
                       : (
                         <TouchableOpacity
@@ -891,6 +868,7 @@ export default function PlayersScreen({ navigation, route }) {
           </ScrollView>
         )}
       </BottomSheet>
+      <ConfirmModal state={confirmState} onResult={resolveConfirm} s={confirmStyles} />
     </ScreenContainer>
   );
 }
@@ -982,16 +960,6 @@ const makeStyles = (theme) => StyleSheet.create({
     width: 54, textAlign: 'center', fontSize: 16,
     fontFamily: 'PlusJakartaSans-Bold', padding: 7,
   },
-  // --- save pill (Task 2) ---
-  savePill: {
-    flexDirection: 'row', alignItems: 'center', minWidth: 64, justifyContent: 'center',
-    backgroundColor: theme.bg.secondary, borderRadius: 10, borderWidth: 1,
-    borderColor: theme.border.default, paddingHorizontal: 8, paddingVertical: 4,
-  },
-  savePillSaved: { borderColor: theme.accent.primary + '55' },
-  savePillError: { borderColor: theme.destructive, backgroundColor: theme.destructive + '15' },
-  savePillText: { fontFamily: 'PlusJakartaSans-SemiBold', fontSize: 10, color: theme.text.muted },
-  savePillTextError: { color: theme.destructive },
   // --- row actions (Tasks 4 & 5) ---
   rowActions: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   roleActionBtn: {

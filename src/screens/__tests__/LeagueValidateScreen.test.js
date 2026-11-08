@@ -283,6 +283,41 @@ describe('LeagueValidateScreen', () => {
   });
 });
 
+describe('LeagueValidateScreen: flow', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    repo.fetchTournament.mockResolvedValue(tournament());
+    store.getLeagueMarkerCandidates.mockResolvedValue({ pending: null, candidates: [] });
+    store.getLeagueCard.mockResolvedValue(null);
+    store.submitLeagueCard.mockResolvedValue({ id: 'card-1', status: 'submitted' });
+  });
+
+  test('Try again after a failed load shows the spinner while it reloads', async () => {
+    repo.fetchTournament.mockResolvedValueOnce(null);
+    const { findByText, getByText, queryByText } = render(wrap(
+      <LeagueValidateScreen navigation={makeNav()} route={route} />,
+    ));
+    expect(await findByText('This round could not be loaded.')).toBeTruthy();
+    repo.fetchTournament.mockReturnValueOnce(new Promise(() => {}));
+    fireEvent.press(getByText('Try again'));
+    await waitFor(() => expect(queryByText('This round could not be loaded.')).toBeNull());
+  });
+
+  test('Check again clears the last error', async () => {
+    store.confirmLeagueCardByPartner.mockResolvedValue({ confirmed: false, reason: 'snapshot_mismatch', settled: 18 });
+    const { findByText, getByText, queryByText } = render(wrap(
+      <LeagueValidateScreen navigation={makeNav()} route={{ params: { ...route.params, submitted: true } }} />,
+    ));
+    await findByText('Check again');
+    store.submitLeagueCard.mockRejectedValueOnce(new Error('This card can no longer be changed.'));
+    fireEvent.press(getByText('Submit again'));
+    expect(await findByText('This card can no longer be changed.')).toBeTruthy();
+    fireEvent.press(getByText('Check again'));
+    await findByText('Submit');
+    expect(queryByText('This card can no longer be changed.')).toBeNull();
+  });
+});
+
 describe('LeagueValidateScreen: pick your marker', () => {
   const javi = { userId: 'user-2', name: 'Javi Ortega', inLeague: true, marked: 0 };
   const ana = { userId: 'user-3', name: 'Ana Ruiz', inLeague: true, marked: 7 };

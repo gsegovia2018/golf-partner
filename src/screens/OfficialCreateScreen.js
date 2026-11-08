@@ -9,6 +9,7 @@ import ScreenContainer from '../components/ScreenContainer';
 import WizardProgress from '../components/setup/WizardProgress';
 import WizardNav from '../components/setup/WizardNav';
 import { wizardSteps, isStepValid } from './setupWizard';
+import useWizard from '../hooks/useWizard';
 import { useTheme } from '../theme/ThemeContext';
 import { defaultHoles } from '../store/libraryStore';
 import { consumePendingCourses } from '../lib/selectionBridge';
@@ -76,20 +77,22 @@ export default function OfficialCreateScreen({ navigation }) {
     { id: newRoundId(), courseName: '', holes: defaultHoles(), slope: null, courseRating: null },
   ]);
   const [officialFormat, setOfficialFormat] = useState('stableford');
-  const [rawStep, setStep] = useState(0);
-  const [busy, setBusy] = useState(false);
   // Set once handleCreate succeeds (fully or partially — the tournament row
   // exists either way). Guards against a second insert if the user goes
   // Back to Review (e.g. via the hardware back button) and re-taps
-  // "Create Tournament" before the replaced route takes over.
-  const [createdTournamentId, setCreatedTournamentId] = useState(null);
+  // "Create Tournament" before the replaced route takes over. A ref, so a
+  // tap before the re-render still sees it.
+  const createdTournamentIdRef = useRef(null);
 
   // Add-player sub-form.
   const [rosterName, setRosterName] = useState('');
   const [rosterHcp, setRosterHcp] = useState('');
 
-  const step = Math.max(0, Math.min(rawStep, steps.length - 1));
-  const stepKey = steps[step];
+  // Create runs once at a time (useWizard's ref-guarded finishing): two
+  // fast taps can't insert two tournaments, and Back is ignored meanwhile.
+  const wizard = useWizard({ steps, onFinish: handleCreate, onExit: () => navigation.goBack() });
+  const { step, stepKey } = wizard;
+  const busy = wizard.finishing;
 
   // Course-selection round-trip: CoursePicker is pushed on top of this screen,
   // so the screen stays mounted and `step` survives. On regaining focus we
@@ -154,7 +157,7 @@ export default function OfficialCreateScreen({ navigation }) {
   // ---- Create -------------------------------------------------------------
 
   async function handleCreate() {
-    if (busy) return;
+    const createdTournamentId = createdTournamentIdRef.current;
     if (createdTournamentId) {
       // Already created (success or partial-failure) in a prior invocation —
       // e.g. the user went Back to Review and re-tapped "Create Tournament"
@@ -163,7 +166,6 @@ export default function OfficialCreateScreen({ navigation }) {
       navigation.replace('OfficialSetup', { tournamentId: createdTournamentId });
       return;
     }
-    setBusy(true);
     let tournamentId = null;
     try {
       tournamentId = await createOfficialTournament({
@@ -182,7 +184,7 @@ export default function OfficialCreateScreen({ navigation }) {
           format: officialFormat,
         });
       }
-      if (mountedRef.current) setCreatedTournamentId(tournamentId);
+      createdTournamentIdRef.current = tournamentId;
       // replace (not navigate/push) so Review is not left in the stack —
       // Back from OfficialSetup skips straight past this screen.
       navigation.replace('OfficialSetup', { tournamentId });
@@ -191,33 +193,21 @@ export default function OfficialCreateScreen({ navigation }) {
         // The tournament row exists but roster/rounds setup did not fully
         // finish. Send the admin to the management screen to complete it —
         // never leave them on Review where a retry creates a duplicate.
-        if (mountedRef.current) setCreatedTournamentId(tournamentId);
+        createdTournamentIdRef.current = tournamentId;
         showError(t, t('official.create.partialError'));
         navigation.replace('OfficialSetup', { tournamentId });
       } else {
         showError(t, t('official.create.createError'));
       }
-    } finally {
-      if (mountedRef.current) setBusy(false);
     }
   }
 
   // ---- Wizard navigation --------------------------------------------------
 
-  function handleBack() {
-    if (step === 0) navigation.goBack();
-    else setStep((p) => p - 1);
-  }
+  const handleBack = wizard.back;
+  const handleNext = wizard.next;
+  const goToStep = wizard.goTo;
 
-  function handleNext() {
-    if (stepKey === 'review') handleCreate();
-    else setStep((p) => Math.min(p + 1, steps.length - 1));
-  }
-
-  function goToStep(key) {
-    const idx = steps.indexOf(key);
-    if (idx >= 0) setStep(idx);
-  }
 
   const isLastStep = stepKey === 'review';
   const canCreate = roster.length > 0

@@ -259,3 +259,60 @@ describe('NextRoundScreen league card for the round (D5 B)', () => {
     expect(navigation.replace).not.toHaveBeenCalled();
   });
 });
+
+describe('NextRoundScreen countdown skip', () => {
+  const { Animated } = require('react-native');
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    const { loadTournament, pairsForNextRound } = require('../../store/tournamentStore');
+    loadTournament.mockImplementation(() => Promise.resolve(makeTournament()));
+    pairsForNextRound.mockImplementation(() => mockPairs);
+  });
+
+  afterEach(() => {
+    Alert.alert.mockRestore();
+    jest.restoreAllMocks();
+  });
+
+  test('skipping the countdown stops it: no further ticks and no replayed reveal', async () => {
+    const sequence = jest.spyOn(Animated, 'sequence');
+    const route = { params: { revealOnly: true, roundIndex: 0 } };
+    const { getByText, getByLabelText } = render(wrap(<NextRoundScreen navigation={navigation} route={route} />));
+
+    await waitFor(() => expect(getByText('Reveal Teams')).toBeTruthy());
+    fireEvent.press(getByText('Reveal Teams'));
+    fireEvent.press(getByLabelText('Skip the countdown'));
+    await waitFor(() => expect(getByText("Let's Play!")).toBeTruthy());
+    const afterSkip = sequence.mock.calls.length;
+
+    // Longer than the whole 3-2-1 countdown.
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    expect(sequence.mock.calls.length).toBe(afterSkip);
+    expect(getByText("Let's Play!")).toBeTruthy();
+  });
+
+  test('a failed reshuffle puts the previous teams back', async () => {
+    const { mutate } = require('../../store/mutate');
+    const { pairsForNextRound } = require('../../store/tournamentStore');
+    const shuffled = [[mockPlayers[0], mockPlayers[2]], [mockPlayers[1], mockPlayers[3]]];
+    const route = { params: { revealOnly: true, roundIndex: 0 } };
+    const { getByText, getByLabelText } = render(wrap(<NextRoundScreen navigation={navigation} route={route} />));
+    await waitFor(() => expect(getByText('Reveal Teams')).toBeTruthy());
+    fireEvent.press(getByLabelText('Skip the reveal animation'));
+    await waitFor(() => expect(getByText('Re-shuffle')).toBeTruthy());
+
+    pairsForNextRound.mockImplementation(() => shuffled);
+    mutate.mockRejectedValueOnce(new Error('reshuffle failed'));
+    fireEvent.press(getByText('Re-shuffle'));
+    await waitFor(() => expect(Alert.alert).toHaveBeenCalled());
+
+    mutate.mockImplementation((current) => Promise.resolve(current));
+    fireEvent.press(getByText("Let's Play!"));
+    await waitFor(() => expect(navigation.replace).toHaveBeenCalled());
+    expect(mutate).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({
+      type: 'round.reveal', pairs: mockPairs,
+    }));
+  });
+});

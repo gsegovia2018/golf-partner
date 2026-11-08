@@ -9,18 +9,17 @@ import LeagueHero from '../components/league/LeagueHero';
 import { useT, formatNumber, formatDate } from '../i18n';
 import { signOut } from '../lib/signOut';
 import { signInAnonymously } from '../lib/oauth';
-import { attachEmailToGuest, isEmailTakenError } from '../lib/guestAccount';
 import {
   holdLeagueJoin, releaseLeagueJoin, markJustJoined, consumeLoginTab,
 } from '../lib/leagueJoinHandoff';
-import { getLeagueInvitePreview, getLeagueInvitee, joinLeague } from '../store/leagueStore';
+import { getLeagueInvitePreview, getLeagueInvitee } from '../store/leagueStore';
+import useLeagueJoin from '../hooks/useLeagueJoin';
 import { parseMemberHandicap } from '../store/leagueDraft';
 import { formatEuros, currentMonthKey, firstName } from '../store/leagueView';
 import AuthForm from '../components/AuthForm';
 import GuestIdentityFields, { LabeledField, guestIdentityErrors } from '../components/league/GuestIdentityFields';
 import InitialsAvatar from '../components/league/InitialsAvatar';
 import AuthScreen from './AuthScreen';
-import { leagueErrorText } from '../lib/leagueErrorText';
 
 // Shown pre-session when someone opens a /league/CODE invite. One screen:
 // the league in a hero, then "I'm new" (name + email + handicap: a guest
@@ -41,7 +40,17 @@ export default function JoinLeagueLinkScreen({ code }) {
   const t = useT();
 
   const mountedRef = useRef(true);
-  useEffect(() => () => { mountedRef.current = false; }, []);
+  // True while this screen holds the auth gate. A hold kept after a failed
+  // join (so a retry reuses the guest) is let go if the screen goes away:
+  // nobody is left to retry, and a later invite must not open on it.
+  const holdingRef = useRef(false);
+  useEffect(() => () => {
+    mountedRef.current = false;
+    if (holdingRef.current) {
+      holdingRef.current = false;
+      releaseLeagueJoin();
+    }
+  }, []);
 
   const [preview, setPreview] = useState(null);
   const [state, setState] = useState('loading'); // loading | ready | notfound | error
@@ -60,7 +69,8 @@ export default function JoinLeagueLinkScreen({ code }) {
   const [email, setEmail] = useState('');
   const [hcpText, setHcpText] = useState('');
   const [submitted, setSubmitted] = useState(false);
-  const [busy, setBusy] = useState(false);
+  // One join at a time (ref-guarded): a double tap can't make two guests.
+  const { join, busy } = useLeagueJoin(code);
   const [error, setError] = useState(null); // null | { kind: 'taken' } | { kind: 'other', text }
   // Steps already done in this attempt, so a retry after a failed join reuses
   // the guest session instead of creating another one.
@@ -103,50 +113,52 @@ export default function JoinLeagueLinkScreen({ code }) {
     try { await signOut(); } catch { /* already signed out */ }
   }
 
+  function releaseHold() {
+    holdingRef.current = false;
+    releaseLeagueJoin();
+  }
+
   async function handleJoin() {
     setSubmitted(true);
-    if (busy || !formValid || archived) return;
-    setBusy(true);
-    setError(null);
-    holdLeagueJoin();
-    let keepHold = false;
-    try {
-      if (!stepsRef.current.guest) {
+    if (!formValid || archived) return;
+    const res = await join({
+      onStart: () => {
+        setError(null);
+        holdingRef.current = true;
+        holdLeagueJoin();
+      },
+      prepare: async () => {
+        if (stepsRef.current.guest) return;
         await signInAnonymously();
         stepsRef.current.guest = true;
-      }
-      if (!stepsRef.current.email) {
-        try {
-          await attachEmailToGuest({ email, name });
-        } catch (e) {
-          if (isEmailTakenError(e)) {
-            await dropGuest();
-            if (mountedRef.current) setError({ kind: 'taken' });
-            return;
-          }
-          throw e;
-        }
-        stepsRef.current.email = true;
-      }
-      await (onSpot
-        ? joinLeague(code, joinHcp, name.trim(), picked.id)
-        : joinLeague(code, joinHcp, name.trim()));
+      },
+      email: stepsRef.current.email ? null : email,
+      name,
+      onEmailAttached: () => { stepsRef.current.email = true; },
+      handicap: joinHcp,
+      extra: onSpot ? [name.trim(), picked.id] : [name.trim()],
+    });
+    if (res.status === 'busy') return;
+    if (res.status === 'joined') {
       markJustJoined(code);
-      // Releasing the hold below lets App.js swap in the navigator, which
-      // opens /league/CODE and forwards to the board.
-    } catch (e) {
-      // With a guest session already made, stay here (hold kept) so a retry
-      // reuses it; without one there is nothing to hold.
-      keepHold = stepsRef.current.guest;
-      const gone = /^Someone already joined as (.+?)\.?$/.exec(e?.message ?? '');
-      if (mountedRef.current) {
-        if (gone && onSpot) setTaken(gone[1]);
-        else setError({ kind: 'other', text: leagueErrorText(e) || '' });
-      }
-    } finally {
-      if (mountedRef.current) setBusy(false);
-      if (!keepHold) releaseLeagueJoin();
+      // Releasing the hold lets App.js swap in the navigator, which opens
+      // /league/CODE and forwards to the board.
+      releaseHold();
+      return;
     }
+    if (res.status === 'emailTaken') {
+      await dropGuest();
+      if (mountedRef.current) setError({ kind: 'taken' });
+      releaseHold();
+      return;
+    }
+    // Failed: with a guest session already made, stay here (hold kept) so a
+    // retry reuses it; without one there is nothing to hold.
+    if (mountedRef.current) {
+      if (res.takenSpot && onSpot) setTaken(res.takenSpot);
+      else setError({ kind: 'other', text: res.text });
+    }
+    if (!stepsRef.current.guest) releaseHold();
   }
 
   async function pickInvitee(invitee) {
@@ -194,8 +206,9 @@ export default function JoinLeagueLinkScreen({ code }) {
     // A guest made by a failed "I'm new" attempt must not linger under a login.
     if (next === 'account' && stepsRef.current.guest) {
       await dropGuest();
-      releaseLeagueJoin();
+      releaseHold();
     }
+
     setTab(next);
   }
 

@@ -30,6 +30,7 @@ import { cardMonth } from '../store/leagueRules';
 import LeagueCardsList from '../components/league/LeagueCardsList';
 import { useT, formatNumber } from '../i18n';
 import { leagueErrorText } from '../lib/leagueErrorText';
+import { NEXT_ROUND_PHASE, nextRoundTransition } from './nextRoundPhase';
 
 export default function NextRoundScreen({ navigation, route }) {
   const { theme } = useTheme();
@@ -41,7 +42,7 @@ export default function NextRoundScreen({ navigation, route }) {
 
   const [tournament, setTournament] = useState(null);
   const [nextPairs, setNextPairs] = useState(null);
-  const [phase, setPhase] = useState('initial');
+  const [phase, setPhase] = useState(NEXT_ROUND_PHASE.INITIAL);
   const [countdownNum, setCountdownNum] = useState(3);
   // 'loading' until the first load resolves; 'error' if it returned null (or
   // threw); 'ready' once a tournament is in hand.
@@ -50,14 +51,30 @@ export default function NextRoundScreen({ navigation, route }) {
   const [loadAttempt, setLoadAttempt] = useState(0);
   // Guards handleConfirm/reshuffle against double-fire while a mutation is
   // in flight, and is always reset in a finally so a rejected mutation
-  // leaves the button retryable instead of stuck disabled.
+  // leaves the button retryable instead of stuck disabled. The ref is the
+  // guard (a second tap lands before `busy` re-renders); the state drives
+  // the disabled buttons.
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
 
   const countdownOpacity = useRef(new Animated.Value(0)).current;
   const countdownScale = useRef(new Animated.Value(1.4)).current;
   const pairAnimsRef = useRef([]);
   const actionsOpacity = useRef(new Animated.Value(0)).current;
   const actionsTranslateY = useRef(new Animated.Value(20)).current;
+  // The live 3-2-1 run. A skip or unmount bumps it, so a tick whose
+  // animation was stopped (or that belongs to an older run) never schedules
+  // the next number or replays the reveal.
+  const countdownRunRef = useRef(0);
+  useEffect(() => () => {
+    countdownRunRef.current += 1;
+    countdownOpacity.stopAnimation();
+    countdownScale.stopAnimation();
+  }, [countdownOpacity, countdownScale]);
+
+  function phaseEvent(event) {
+    setPhase((p) => nextRoundTransition(p, event));
+  }
 
   // League card for this round (R17, D5 B): hooks run before the early returns.
   const leagueRoundIndex = tournament ? (revealOnly ? paramRoundIndex : tournament.currentRound + 1) : null;
@@ -73,7 +90,7 @@ export default function NextRoundScreen({ navigation, route }) {
     }
   }
 
-  const phaseRef = useRef('initial');
+  const phaseRef = useRef(NEXT_ROUND_PHASE.INITIAL);
   useEffect(() => { phaseRef.current = phase; }, [phase]);
 
   // Individual Stableford and Match Play don't use random partners — every
@@ -111,7 +128,7 @@ export default function NextRoundScreen({ navigation, route }) {
       setLoadState('ready');
       setTournament(t);
       if (!initial) {
-        if (phaseRef.current !== 'initial') return;
+        if (phaseRef.current !== NEXT_ROUND_PHASE.INITIAL) return;
         const idx = revealOnly ? paramRoundIndex : t.currentRound + 1;
         // Refresh nextPairs from the persisted round whenever it's already
         // revealed — covers the revealOnly reveal-teams entry point AND a
@@ -249,13 +266,15 @@ export default function NextRoundScreen({ navigation, route }) {
   }
 
   function startReveal() {
-    setPhase('countdown');
-    runCountdown(3);
+    phaseEvent('start');
+    countdownRunRef.current += 1;
+    runCountdown(3, countdownRunRef.current);
   }
 
-  function runCountdown(n) {
+  function runCountdown(n, run) {
+    if (run !== countdownRunRef.current) return;
     if (n === 0) {
-      setPhase('reveal');
+      phaseEvent('countdownDone');
       revealPairs();
       return;
     }
@@ -269,14 +288,16 @@ export default function NextRoundScreen({ navigation, route }) {
       ]),
       Animated.delay(165),
       Animated.timing(countdownOpacity, { toValue: 0, duration: 60, useNativeDriver: true }),
-    ]).start(() => runCountdown(n - 1));
+    ]).start(({ finished }) => { if (finished) runCountdown(n - 1, run); });
   }
 
   // Snap straight to the fully-revealed state — used by the Skip control and
   // by tap-to-complete during the reveal animation.
   function finishRevealInstant() {
     ensurePairAnims(nextPairs.length);
+    countdownRunRef.current += 1;
     countdownOpacity.stopAnimation();
+    countdownScale.stopAnimation();
     nextPairs.forEach((_, i) => {
       pairAnimsRef.current[i].opacity.stopAnimation();
       pairAnimsRef.current[i].scale.stopAnimation();
@@ -287,7 +308,7 @@ export default function NextRoundScreen({ navigation, route }) {
     actionsTranslateY.stopAnimation();
     actionsOpacity.setValue(1);
     actionsTranslateY.setValue(0);
-    setPhase('reveal');
+    phaseEvent('skip');
   }
 
   function revealPairs() {
@@ -334,12 +355,14 @@ export default function NextRoundScreen({ navigation, route }) {
   }
 
   async function reshuffle() {
-    if (busy) return;
+    if (busyRef.current) return;
     // Individual / match-play tournaments have nothing to reshuffle — every
     // pair has one player. Re-running buildPairsForRound keeps the structure
     // valid (same solo-pairs) so the button is a no-op rather than a crash.
+    const prevPairs = nextPairs;
     const newPairs = buildPairsForRound(tournament);
     setNextPairs(newPairs);
+    busyRef.current = true;
     setBusy(true);
     try {
       if (revealOnly) {
@@ -347,17 +370,20 @@ export default function NextRoundScreen({ navigation, route }) {
           type: 'round.reveal', roundId: tournament.rounds[roundIndex].id, pairs: newPairs,
         });
       }
-      setPhase('reveal');
       revealPairs();
     } catch (err) {
+      // The reveal wasn't saved: show (and later confirm) the teams that are.
+      setNextPairs(prevPairs);
       showMutationError(err, t('rounds.next.reshuffleError'));
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   }
 
   async function handleConfirm() {
-    if (busy) return;
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     try {
       let base = tournament;
@@ -387,12 +413,13 @@ export default function NextRoundScreen({ navigation, route }) {
     } catch (err) {
       showMutationError(err, t('rounds.next.startError'));
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   }
 
   /* ─── Countdown phase ─── */
-  if (phase === 'countdown') {
+  if (phase === NEXT_ROUND_PHASE.COUNTDOWN) {
     return (
       <ScreenContainer style={s.fullscreen} edges={['top', 'bottom']}>
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
@@ -423,7 +450,7 @@ export default function NextRoundScreen({ navigation, route }) {
   }
 
   /* ─── Reveal phase ─── */
-  if (phase === 'reveal') {
+  if (phase === NEXT_ROUND_PHASE.REVEAL) {
     ensurePairAnims(nextPairs.length);
     const pairColors = [theme.pairA, theme.pairB, theme.accent.primary, theme.accent.primary];
     return (
