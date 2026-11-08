@@ -1053,6 +1053,16 @@ describe('SwingResultsScreen: share as a link (plan 2026-10-31-swing-share)', ()
     expect(unshareSwing).toHaveBeenCalledWith('s1');
   });
 
+  test('a share cut short (uploading) shows no live link: upload again, or stop it', async () => {
+    const { findByLabelText, getByLabelText, findByTestId, queryByTestId, getByTestId } = setup({ row: { ...ROW, share: { token: 'TK', at: null, state: 'uploading' } } });
+    fireEvent.press(await findByLabelText(T.menu));
+    fireEvent.press(getByLabelText(S.menu));
+    await findByTestId('swing-share-upload');
+    expect(queryByTestId('swing-share-url')).toBeNull();
+    await act(async () => { fireEvent.press(getByTestId('swing-share-stop')); });
+    expect(unshareSwing).toHaveBeenCalledWith('s1');
+  });
+
   test('deleting a shared swing says the link closes too, and closes it first', async () => {
     const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
     const { findByLabelText, getByLabelText, navigation } = setup({ row: { ...ROW, share: { token: 'TK' } } });

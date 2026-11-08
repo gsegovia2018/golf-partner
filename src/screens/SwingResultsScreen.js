@@ -580,7 +580,7 @@ export function SwingResultsView({
                 <Feather name="link" size={18} color={theme.text.primary} />
                 <View style={s.flex}>
                   <Text style={s.menuText}>{SWING_STRINGS.share.menu}</Text>
-                  <Text style={s.hint}>{row?.share ? SWING_STRINGS.share.menuShared : SWING_STRINGS.share.menuHint}</Text>
+                  <Text style={s.hint}>{row?.share && row.share.state !== 'uploading' ? SWING_STRINGS.share.menuShared : SWING_STRINGS.share.menuHint}</Text>
                 </View>
               </PressableScale>
             ) : null}
