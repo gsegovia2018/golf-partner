@@ -45,7 +45,6 @@ export default function useAutosave({ delay = 400, flushOnUnmount = false } = {}
     return run;
   }, []);
 
-  const flushOnUnmountRef = useRef(flushOnUnmount);
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -54,9 +53,9 @@ export default function useAutosave({ delay = 400, flushOnUnmount = false } = {}
       timerRef.current = null;
       const pending = pendingRef.current;
       pendingRef.current = null;
-      if (pending && flushOnUnmountRef.current) enqueue(pending);
+      if (pending && flushOnUnmount) enqueue(pending);
     };
-  }, [enqueue]);
+  }, [enqueue, flushOnUnmount]);
 
   // Debounce `save` (an async function); a later schedule() replaces it.
   const schedule = useCallback((save, { onError } = {}) => {
