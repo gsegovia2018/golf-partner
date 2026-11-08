@@ -10,7 +10,11 @@ jest.mock('../../lib/supabase', () => ({ supabase: { rpc: jest.fn(), auth: { get
 
 // Functions in those migrations that are not league functions (their errors
 // never reach leagueErrorText).
-const NOT_LEAGUE = new Set(['set_my_locale', 'start_swing_share']);
+const NOT_LEAGUE = new Set(['set_my_locale', 'start_swing_share',
+  // official tournaments (20261108100000_official_round_lifecycle)
+  'official_round_status_guard', 'official_party_guard', 'official_party_member_guard',
+  'official_settle_party', 'on_attestation', 'official_on_withdraw', 'official_on_party_locked',
+  'submit_score', 'attest_card', 'get_round_state']);
 
 // Every RAISE EXCEPTION in the latest definition of each league function,
 // with its hint and a sample of what %-placeholders become.
