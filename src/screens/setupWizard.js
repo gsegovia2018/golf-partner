@@ -54,6 +54,44 @@ export function initialStepIndex(steps, requestedStep) {
   return index >= 0 ? index : 0;
 }
 
+/**
+ * The displayed step: the stored index clamped to the active step list (the
+ * list can shrink under it, e.g. the Scoring step leaves with a player).
+ * @param {number} index
+ * @param {number} count
+ * @returns {number}
+ */
+export function clampStepIndex(index, count) {
+  return Math.max(0, Math.min(index, count - 1));
+}
+
+/**
+ * One wizard move, pure. Moves start from the CLAMPED index, so Back from a
+ * stale index past the end still goes back one visible step.
+ *   back  first step → { index, exit: true }   else index - 1
+ *   next  last step  → { index, finish: true } else index + 1
+ *   goTo  a step key in the list → its index   else unchanged
+ * @param {number} index stored index
+ * @param {string[]} steps
+ * @param {{ type: 'back' } | { type: 'next' } | { type: 'goTo', key: string }} move
+ * @returns {{ index: number, exit?: true, finish?: true }}
+ */
+export function wizardMove(index, steps, move) {
+  const at = clampStepIndex(index, steps.length);
+  switch (move?.type) {
+    case 'back':
+      return at === 0 ? { index: at, exit: true } : { index: at - 1 };
+    case 'next':
+      return at >= steps.length - 1 ? { index: at, finish: true } : { index: at + 1 };
+    case 'goTo': {
+      const target = steps.indexOf(move.key);
+      return { index: target >= 0 ? target : at };
+    }
+    default:
+      return { index: at };
+  }
+}
+
 function cloneObject(value) {
   if (!value || typeof value !== 'object') return value;
   return { ...value };
