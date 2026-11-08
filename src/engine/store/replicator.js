@@ -46,6 +46,11 @@ const isBlockedBySetup = (error) => BLOCKED_BY_SETUP_CODES.has(String(error?.cod
 let _client = supabase;
 
 let _pushInFlight = null;
+// A pushAll that arrived while one was in flight. That push listed the pending
+// tournaments when it started, so a tournament published into mid-push is not
+// in its list; it runs a follow-up pass before resolving (same idea as
+// syncWorker's `_kickedMidDrain`).
+let _pushAgain = false;
 let _lastError = null;
 
 // Per tournament, because a tournament that cannot push must not slow down or
@@ -356,12 +361,18 @@ function pushTid(tid) {
   const run = (async () => {
     const rec = tidState(tid);
     let res;
-    try {
-      res = await pushTournament(tid);
-    } catch (e) {
-      noteError(e, { tid });
-      res = { failed: true, remaining: true, blocked: false };
-    }
+    // `remaining` without `failed` means a newer version was written while
+    // its upsert was in flight (see pushCards). Nothing else would ever send
+    // it — the publish that wrote it joined THIS push — so go round again
+    // before settling, and a caller awaiting this push gets the newer card.
+    do {
+      try {
+        res = await pushTournament(tid);
+      } catch (e) {
+        noteError(e, { tid });
+        res = { failed: true, remaining: true, blocked: false };
+      }
+    } while (res.remaining && !res.failed);
     rec.failed = res.failed;
     rec.remaining = res.remaining;
     if (res.failed) {
@@ -387,30 +398,48 @@ function pushTid(tid) {
  * cached. Concurrent calls coalesce into the in-flight promise (S11).
  */
 export function pushAll() {
-  if (_pushInFlight) return _pushInFlight;
+  if (_pushInFlight) {
+    _pushAgain = true;
+    return _pushInFlight;
+  }
   _pushInFlight = (async () => {
-    await initDeviceAuthorId();
-    const store = getCardStorage();
-    const tids = await store.listPendingTids();
-    if (tids.length === 0) {
-      refreshStatus();
-      return { pushed: 0, failed: false };
+    let res = await pushPass();
+    while (_pushAgain) {
+      _pushAgain = false;
+      res = await pushPass({ again: true });
     }
-
-    setStatus('syncing');
-    let anyFailed = false;
-    let anyRemaining = false;
-    // One tournament's failure must not hold up another's, nor borrow its
-    // backoff: each settles its own retry inside pushTid (S14).
-    for (const tid of tids) {
-      const res = await pushTid(tid);
-      anyFailed = anyFailed || res.failed;
-      anyRemaining = anyRemaining || res.remaining;
-    }
-    refreshStatus();
-    return { failed: anyFailed, remaining: anyRemaining };
+    return res;
   })().finally(() => { _pushInFlight = null; });
   return _pushInFlight;
+}
+
+// `again`: a follow-up pass for whatever was published mid-push. A tournament
+// that failed and is waiting on its own backoff timer is left to that timer —
+// it sends the whole card, newer holes included, and a burst of publishes
+// must not turn into a burst of retries against a failing server.
+async function pushPass({ again = false } = {}) {
+  await initDeviceAuthorId();
+  const store = getCardStorage();
+  const pendingTids = await store.listPendingTids();
+  const tids = pendingTids.filter((tid) => !(again && _tidState.get(tid)?.timer));
+  if (tids.length === 0) {
+    refreshStatus();
+    return { pushed: 0, failed: pendingTids.length > 0, remaining: pendingTids.length > 0 };
+  }
+
+  setStatus('syncing');
+  // A tournament left to its timer is still failing, and still unsent.
+  let anyFailed = tids.length < pendingTids.length;
+  let anyRemaining = anyFailed;
+  // One tournament's failure must not hold up another's, nor borrow its
+  // backoff: each settles its own retry inside pushTid (S14).
+  for (const tid of tids) {
+    const res = await pushTid(tid);
+    anyFailed = anyFailed || res.failed;
+    anyRemaining = anyRemaining || res.remaining;
+  }
+  refreshStatus();
+  return { failed: anyFailed, remaining: anyRemaining };
 }
 
 function clearRetry(rec) {
@@ -688,6 +717,7 @@ export function _setReplicatorClientForTests(client) {
 export function _resetReplicatorForTests() {
   stopReplication();
   _pushInFlight = null;
+  _pushAgain = false;
   _pushInFlightByTid.clear();
   _tidState.clear();
   _lastError = null;

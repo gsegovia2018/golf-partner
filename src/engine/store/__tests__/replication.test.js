@@ -165,6 +165,70 @@ describe('push', () => {
     expect(fake.upsertsFor('scorer_cards')).toHaveLength(1);
   });
 
+  // Hold the first card upsert open, the way a slow network does.
+  function holdFirstCardUpsert() {
+    const hold = { held: false, release: null };
+    const gate = new Promise((r) => { hold.release = r; });
+    const realFrom = fake.client.from;
+    fake.client.from = (table) => {
+      const builder = realFrom(table);
+      if (table !== 'scorer_cards' || hold.held) return builder;
+      return {
+        ...builder,
+        upsert: (row, options) => {
+          hold.held = true;
+          const res = builder.upsert(row, options);
+          return gate.then(() => res);
+        },
+      };
+    };
+    return hold;
+  }
+
+  it('a hole published while the push is in flight is pushed before that push resolves', async () => {
+    const hold = holdFirstCardUpsert();
+    await setDraftEntry(TID, RID, 3, 'p1', 5);
+    await publishHole(TID, RID, 3, 1000); // starts the push; its upsert hangs
+    await flush();
+    expect(hold.held).toBe(true);
+    expect(getSyncStatus()).toBe('syncing');
+
+    // The Finish flow: publish the last hole, then wait for the push.
+    await setDraftEntry(TID, RID, 4, 'p1', 4);
+    await publishHole(TID, RID, 4, 2000);
+    const settled = pushAll();
+    hold.release();
+    await settled;
+
+    const attempts = fake.upsertsFor('scorer_cards');
+    expect(attempts).toHaveLength(2);
+    expect(Object.keys(attempts[1].row.card.holes).sort()).toEqual(['3', '4']);
+    expect(fake.tables.scorer_cards[0].card.holes[4].entries.p1).toBe(4);
+    expect((await mine()).pending).toBe(false);
+    expect(getRoundState(TID, RID).pending.cards).toBe(false);
+    expect(JSON.parse(memory.map.get('@cards:pending'))).toEqual([]);
+    expect(getSyncStatus()).toBe('idle');
+  });
+
+  it('a game first published while another game is pushing is pushed by the same push', async () => {
+    const hold = holdFirstCardUpsert();
+    await setDraftEntry('tA', RID, 3, 'p1', 5);
+    await publishHole('tA', RID, 3, 1000);
+    await flush();
+    expect(hold.held).toBe(true);
+
+    await setDraftEntry('tB', RID, 3, 'p1', 2);
+    await publishHole('tB', RID, 3, 1000); // joins the push that listed only tA
+    const settled = pushAll();
+    hold.release();
+    await settled;
+
+    expect(fake.tables.scorer_cards.map((r) => r.tournament_id).sort()).toEqual(['tA', 'tB']);
+    expect((await mine('tB')).pending).toBe(false);
+    expect(JSON.parse(memory.map.get('@cards:pending'))).toEqual([]);
+    expect(getSyncStatus()).toBe('idle');
+  });
+
   it('S14: pushes both tournaments; a failure in A does not block B, and neither state touches the other', async () => {
     jest.useFakeTimers();
     silenceReporting();
