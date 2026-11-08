@@ -54,6 +54,7 @@ A **briefing card under the hole header, shown when you arrive at the hole** (th
 - **Off the tee** line (par 4/5) and **Approach** line (with "~130 m" from §2.2), each only when its miss pattern clears the bar; no line qualifies → no card.
 - Each line: label, headline ("Aim at the left edge" / "Aim at the left half" / "Take one more club"), evidence ("Your drives miss right (12 of 17)"), hazard clause on mapped courses ("· bunker right at 210 m", "· water right of the green").
 - **Collapses to a one-line summary once the owner's score for that hole is entered**, so a finished hole reads as history.
+- **Hole-specific only (owner, 2026-11-08):** a line shows only when the hole changes it: a hazard in play (named on the miss side, or moving the aim to the middle), or an approach bucket whose own aim differs from the pooled one. The bare pattern repeated on every hole read as noise; it lives on the Coach / Shots tabs. Unmapped holes therefore get no card.
 - Same visual family as the focus strip (accent-light, crosshair icon). Hidden when Settings → Stats tracking → **Aim tips** is off, in scramble formats and read-only views.
 
 ### 2.4 Hazard side helper

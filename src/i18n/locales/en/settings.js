@@ -61,7 +61,7 @@ export default {
   "settings.missReasons.hint.manual": "Only when you tap Why? on a miss. Feeds the coach.",
   "settings.missReasons.hint.off": "Don't record why shots miss.",
   "settings.aimTips.label": "Aim tips",
-  "settings.aimTips.hint": "A one-line tip on the hole when your misses lean one way.",
+  "settings.aimTips.hint": "A tip on holes where trouble sits on your usual miss side, or where your misses from that distance differ.",
   "settings.statGroups.penalties.label": "Penalties",
   "settings.statGroups.penalties.loss": "Off: no penalty stats, no SG penalties",
   "settings.theme.light": "Light",

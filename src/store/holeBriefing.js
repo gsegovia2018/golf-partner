@@ -29,6 +29,18 @@ export function expectedApproachBucket(input = {}) {
   return m == null ? null : bucketOf(m);
 }
 
+// A line earns its place only when THIS hole changes it: trouble in play
+// (named on the miss side, or moving the aim to the middle), or an approach
+// distance whose own pattern differs from the golfer's usual one. The bare
+// pattern is the same on every hole — repeated 18 times it reads as noise,
+// and it already lives on the Coach / Shots tabs.
+function holeSpecific(tip, usual) {
+  if (!tip) return null;
+  if (tip.hazard) return tip;
+  if (tip.shot === 'approach' && tip.evidence.scope === 'bucket' && tip.aim !== usual?.aim) return tip;
+  return null;
+}
+
 export function holeBriefing({ par, holeLength, stats, geometry, handedness } = {}) {
   const none = { tee: null, approach: null, approachMeters: null };
   if (!stats) return none;
@@ -38,24 +50,24 @@ export function holeBriefing({ par, holeLength, stats, geometry, handedness } = 
   const greenCentre = geometry?.greenCenter ?? null;
 
   const tee = par >= 4
-    ? aimTip({
+    ? holeSpecific(aimTip({
       shot: 'tee',
       par,
       stats,
       handedness,
       hazards: aimHazards({ shot: 'tee', holeGeometry: geometry, from, greenCentre, driveDistance: avgDrive }),
-    })
+    }))
     : null;
 
   const metres = expectedApproachM({ par, holeLength: length, avgDrive });
-  const approach = aimTip({
+  const approach = holeSpecific(aimTip({
     shot: 'approach',
     par,
     bucket: metres == null ? null : bucketOf(metres),
     stats,
     handedness,
     hazards: aimHazards({ shot: 'approach', holeGeometry: geometry, from, greenCentre }),
-  });
+  }), aimTip({ shot: 'approach', par, stats, handedness, hazards: [] }));
 
   return {
     tee,
