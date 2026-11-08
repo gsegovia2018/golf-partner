@@ -1,6 +1,7 @@
 import { AppState, PermissionsAndroid, Platform } from 'react-native';
 import { requireOptionalNativeModule } from 'expo-modules-core';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { SERVICE, SERVICE_EVENT, serviceTransition } from '../store/trackingSession';
 
 // JS side of the shot listener (modules/golf-shot-sense): while a live round
 // is tracked, the phone listens for strikes and feels for its own swings, and
@@ -94,6 +95,12 @@ export async function requestShotSensePermission() {
 // listening, null stops it. A microphone service may only start while the app
 // is visible, so a start refused in the background is retried when it is.
 let desired = null; // { session, title } | null
+// The microphone service's run state (store/trackingSession SERVICE). Every
+// return to the foreground re-applies `desired`: a `failed` start is retried,
+// and a `running` one is checked against the module and restarted if the OS
+// killed it (`lost`).
+let phase = SERVICE.STOPPED;
+const move = (event) => { phase = serviceTransition(phase, event); };
 let wakeSub = null;
 let queue = Promise.resolve();
 const enqueue = (job) => {
@@ -108,13 +115,18 @@ function apply() {
     try {
       const want = desired;
       if (!want) {
+        move(SERVICE_EVENT.STOP);
         await mod.stop();
         return;
       }
       if (mod.running() === want.session) return;
-      await mod.start(want.session, want.title);
+      if (phase === SERVICE.RUNNING) move(SERVICE_EVENT.LOST);
+      move(SERVICE_EVENT.START);
+      const ok = await mod.start(want.session, want.title);
+      move(ok === false ? SERVICE_EVENT.FAILED : SERVICE_EVENT.STARTED);
     } catch {
       // No permission or not visible yet: the next change or return to the foreground retries.
+      move(SERVICE_EVENT.FAILED);
     }
   });
 }
@@ -139,6 +151,7 @@ export function setShotListening(session, title) {
 export function __resetShotSenseForTests(mod) {
   native = mod === undefined ? undefined : mod;
   desired = null;
+  phase = SERVICE.STOPPED;
   wakeSub?.remove?.();
   wakeSub = null;
   queue = Promise.resolve();

@@ -186,3 +186,39 @@ describe('diagnostics: why tracking stopped', () => {
     expect(spy).toHaveBeenCalledWith('scorecard remounted', expect.objectContaining({ hole: 7 }));
   });
 });
+
+// A scorecard rebuilt in place mounts its new instance before the old one
+// unmounts. The old cleanup used to stop everything the new one had just
+// started, and the new one never re-sent (its own dedupe): tracking, trail
+// and shot listening died mid-round with the scorecard on screen.
+describe('two overlapping scorecards', () => {
+  const trail = { userId: 'u1', tournamentId: 't-1', roundId: 'r0', roundIndex: 0 };
+
+  test('mount B, then unmount A: still tracking for B; unmount B stops', () => {
+    useAppSettings.mockReturnValue({ recordGpsTrail: true, listenForShots: true });
+    const a = render(<Probe {...base} trail={trail} />);
+    const b = render(<Probe {...base} trail={trail} />);
+    setRoundTracking.mockClear();
+    setActiveTrailRound.mockClear();
+    setShotListening.mockClear();
+
+    a.unmount();
+    expect(setRoundTracking).not.toHaveBeenCalledWith(null);
+    expect(setActiveTrailRound).not.toHaveBeenCalledWith(null);
+    expect(setShotListening).not.toHaveBeenCalledWith(null);
+
+    b.unmount();
+    expect(setRoundTracking).toHaveBeenLastCalledWith(null);
+    expect(setActiveTrailRound).toHaveBeenLastCalledWith(null);
+    expect(setShotListening).toHaveBeenLastCalledWith(null);
+  });
+
+  test('a superseded scorecard still on screen neither updates nor stops tracking', () => {
+    const a = render(<Probe {...base} />);
+    render(<Probe {...base} />);
+    setRoundTracking.mockClear();
+    a.rerender(<Probe {...base} holeNumber={9} />);
+    a.rerender(<Probe {...base} active={false} />);
+    expect(setRoundTracking).not.toHaveBeenCalled();
+  });
+});

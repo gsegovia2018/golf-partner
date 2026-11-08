@@ -581,7 +581,8 @@ export default function ScorecardScreen({ navigation, route }) {
     createdAt: tournament?.createdAt ?? null,
     enabled: !viewOnly && !tournament?.finishedAt,
   });
-  useRoundTracking({
+  // The session the watch mirror follows too (store/trackingSession).
+  const trackingSession = useRoundTracking({
     active: !viewOnly && !tournament?.finishedAt && trackingGps.hasMap
       && trackingGps.permissionGranted && trackingGps.fixState !== 'disabled',
     courseName: round?.courseName,
@@ -1281,6 +1282,7 @@ export default function ScorecardScreen({ navigation, route }) {
     onShot: watchShot,
     onGoToHole: goToHole,
     getCurrentHole: () => currentHoleRef.current,
+    session: trackingSession,
   });
 
   // A peer's card or an agreement arrived: every newly disagreeing cell opens

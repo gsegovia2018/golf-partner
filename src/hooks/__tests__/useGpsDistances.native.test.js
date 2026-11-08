@@ -190,3 +190,53 @@ test("native seeds from the round tracker's live fix and follows its later fixes
     appState.restore();
   }
 });
+
+// Leaving the scorecard (or a wake restart) while watchPositionAsync is still
+// resolving ran the cleanup before `sub` and the quiet poll existed: the watch
+// then landed on a dead run and kept the GPS on, and the poll ran forever.
+test('native unmount during the watch start removes the watch and starts no poll', async () => {
+  const Location = require('expo-location');
+  const remove = jest.fn();
+  let resolveWatch;
+  Location.watchPositionAsync.mockImplementationOnce(() => new Promise((r) => { resolveWatch = r; }));
+  jest.useFakeTimers();
+  const appState = captureAppState();
+  try {
+    const view = render(<Probe />);
+    await flush();
+    expect(Location.watchPositionAsync).toHaveBeenCalledTimes(1);
+    view.unmount();
+    await act(async () => { resolveWatch({ remove }); });
+    await flush();
+    expect(remove).toHaveBeenCalledTimes(1);
+    Location.getCurrentPositionAsync.mockClear();
+    await act(async () => { jest.advanceTimersByTime(30000); });
+    expect(Location.getCurrentPositionAsync).not.toHaveBeenCalled(); // no orphaned quiet poll
+  } finally {
+    appState.restore();
+    jest.useRealTimers();
+  }
+});
+
+function StateProbe() {
+  const gps = useGpsDistances('C', 1);
+  return <Text testID="out">{JSON.stringify({ f: gps.fixState, g: gps.permissionGranted, p: gps.position })}</Text>;
+}
+
+// A provider that fails to start (location services off) was reported as
+// 'denied' while permissionGranted stayed true — the round tracker then
+// started its foreground service on a GPS the header said was unavailable.
+test('a watch that fails to start is denied, not granted, and drops the fix', async () => {
+  const Location = require('expo-location');
+  Location.getCurrentPositionAsync.mockResolvedValue(FIX);
+  Location.watchPositionAsync.mockRejectedValueOnce(new Error('location services off'));
+  const appState = captureAppState();
+  try {
+    const view = render(<StateProbe />);
+    await flush();
+    expect(JSON.parse(view.getByTestId('out').props.children)).toEqual({ f: 'denied', g: false, p: null });
+  } finally {
+    appState.restore();
+    Location.getCurrentPositionAsync.mockResolvedValue(null);
+  }
+});

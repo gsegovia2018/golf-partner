@@ -68,3 +68,20 @@ test('without the module everything is a no-op', async () => {
   expect(() => setShotListening('a|0', 'x')).not.toThrow();
   expect(await readShotSenseEvents('nothing')).toEqual([]);
 });
+
+test('a listener the OS killed is started again when the app is back; a live one is left alone', async () => {
+  const mod = fakeModule();
+  const handlers = [];
+  const spy = jest.spyOn(AppState, 'addEventListener').mockImplementation((_, h) => { handlers.push(h); return { remove: jest.fn() }; });
+  __resetShotSenseForTests(mod);
+  setShotListening('a|0', 'Listening');
+  await flush();
+  handlers.forEach((h) => h('active'));
+  await flush();
+  expect(mod.start).toHaveBeenCalledTimes(1); // still running
+  mod.running.mockReturnValue(null); // killed while away
+  handlers.forEach((h) => h('active'));
+  await flush();
+  expect(mod.start).toHaveBeenCalledTimes(2);
+  spy.mockRestore();
+});

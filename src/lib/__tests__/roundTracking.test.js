@@ -183,3 +183,38 @@ test('off Android nothing is defined or started', async () => {
   await settle();
   expect(Location.startLocationUpdatesAsync).not.toHaveBeenCalled();
 });
+
+// Android may kill the foreground service (battery saver, OOM) while the app
+// is away. Nothing re-checked, `posted` still held the text, and the next
+// identical text was deduped against a service that no longer ran: the GPS
+// stayed off for the rest of the round.
+test('a return to the foreground restarts a service the OS killed', async () => {
+  const { AppState } = require('react-native');
+  const handlers = [];
+  const spy = jest.spyOn(AppState, 'addEventListener').mockImplementation((event, handler) => {
+    if (event === 'change') handlers.push(handler);
+    return { remove: jest.fn() };
+  });
+  try {
+    tracking.setRoundTracking(TEXT_A);
+    await settle();
+    expect(startCalls()).toHaveLength(1);
+
+    Location.hasStartedLocationUpdatesAsync.mockResolvedValue(true); // still alive
+    handlers.forEach((h) => h('active'));
+    await settle(8);
+    expect(startCalls()).toHaveLength(1);
+
+    Location.hasStartedLocationUpdatesAsync.mockResolvedValue(false); // killed
+    handlers.forEach((h) => h('active'));
+    await settle(8);
+    expect(startCalls()).toHaveLength(2);
+    expect(postedText(startCalls()[1])).toEqual(TEXT_A);
+
+    tracking.setRoundTracking(TEXT_A); // running again: identical text is a no-op
+    await settle();
+    expect(startCalls()).toHaveLength(2);
+  } finally {
+    spy.mockRestore();
+  }
+});

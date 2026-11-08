@@ -317,3 +317,42 @@ test('a hole move the phone did not make is a reject for that hole', async () =>
   expect(onGoToHole).toHaveBeenCalledWith(2);
   expect(pushed().at(-1).lastReject).toMatchObject({ reason: 'refused', hole: 2 });
 });
+
+// The watch follows the scorecard's tracking session (store/trackingSession):
+// a scorecard rebuilt in place mounts B before A unmounts, and A's cleanup
+// used to blank the watch (round: null) under B, which then deduped its own
+// state and never re-sent it.
+describe('tracking session', () => {
+  const { acquireTracking, releaseTracking } = require('../../store/trackingSession');
+  // What useRoundTracking hands over: a ref holding the scorecard's token.
+  const sessionOf = () => ({ current: acquireTracking() });
+
+  test('mount B, then unmount A: the watch keeps B\'s round; unmount B blanks it', () => {
+    const sa = sessionOf();
+    const a = render(<Probe {...base} session={sa} />);
+    const sb = sessionOf();
+    const b = render(<Probe {...base} session={sb} />);
+    setWatchState.mockClear();
+    releaseTracking(sa.current);
+    a.unmount();
+    expect(pushed()).toHaveLength(0);
+    releaseTracking(sb.current);
+    b.unmount();
+    expect(pushed().at(-1)).toMatchObject({ active: false });
+  });
+
+  test('a superseded scorecard neither pushes nor applies watch commands', async () => {
+    const onStrokes = jest.fn();
+    const sa = sessionOf();
+    const a = render(<Probe {...base} onStrokes={onStrokes} session={sa} />);
+    const aListener = listener();
+    sessionOf(); // B takes over
+    setWatchState.mockClear();
+    a.rerender(<Probe {...base} onStrokes={onStrokes} session={sa} scores={{ p1: { 1: 5 } }} />);
+    expect(pushed()).toHaveLength(0);
+    await act(async () => {
+      await aListener(JSON.stringify({ v: 1, id: 'cx', roundId: 'r1', baseRev: 0, type: 'strokes', hole: 1, value: 4 }));
+    });
+    expect(onStrokes).not.toHaveBeenCalled();
+  });
+});

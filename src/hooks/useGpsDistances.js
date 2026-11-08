@@ -6,6 +6,7 @@ import { useCourseGeometry } from './useCourseGeometry';
 import { resolveScorecardDistances } from '../lib/flyoverModel';
 import { subscribeAppSettings, getAppSettings } from '../store/settingsStore';
 import { getLiveFix, subscribeLiveFix } from '../lib/roundTracking';
+import { gpsPhase, GPS_PHASE, PERMISSION, fixStateOf, isPermissionHeld, showsFix } from '../store/gpsPhase';
 
 // Live GPS distances to the current hole's green, falling back to distances
 // measured from the tee whenever a usable fix isn't in play. Resolution
@@ -64,11 +65,11 @@ export function useGpsDistances(courseName, holeNumber) {
   const geometry = hasCourseDetails(course) ? course : null;
   const appSettings = useSyncExternalStore(subscribeAppSettings, getAppSettings, getAppSettings);
   const gpsEnabled = appSettings.gpsEnabled !== false;
-  const [denied, setDenied] = useState(false);
-  // True once the when-in-use permission has been observed granted. The
-  // round tracker's foreground service can only be started with it, and
-  // `!denied` is also true before the request has resolved.
-  const [granted, setGranted] = useState(false);
+  // The when-in-use permission as last observed (PERMISSION): unknown until
+  // the request resolves, denied also when the provider fails to start. With
+  // the setting and the fix it makes the one GPS state (store/gpsPhase) that
+  // fixState, permissionGranted and every shown fix derive from.
+  const [permission, setPermission] = useState(PERMISSION.UNKNOWN);
   // Bumped when a previously denied permission is observed granted (system or
   // browser settings changed mid-round) — re-runs the watch effect so the
   // header recovers without a remount or a settings toggle.
@@ -172,8 +173,17 @@ export function useGpsDistances(courseName, holeNumber) {
   }, []);
 
   useEffect(() => {
+    if (!gpsEnabled) {
+      // Turned off: the last fix must not come back with the setting.
+      setFix(null);
+      shown.current = null;
+    }
     if (!hasGeometry || !gpsEnabled) return undefined;
     let cancelled = false;
+    const loseFix = () => {
+      setFix(null);
+      shown.current = null;
+    };
     let sub = null;
     let liveSub = null;
     let webWatchId = null;
@@ -211,8 +221,8 @@ export function useGpsDistances(courseName, holeNumber) {
         const { status } = await Location.requestForegroundPermissionsAsync();
         if (cancelled) return;
         if (status !== 'granted') {
-          setDenied(true);
-          setGranted(false);
+          setPermission(PERMISSION.DENIED);
+          loseFix();
           // Permission can be granted later from system/browser settings.
           // Poll the non-prompting status check and re-run this effect (via
           // permRetry) the moment it flips — `denied` is otherwise sticky
@@ -225,8 +235,7 @@ export function useGpsDistances(courseName, holeNumber) {
           }, 5000);
           return;
         }
-        setDenied(false);
-        setGranted(true);
+        setPermission(PERMISSION.GRANTED);
         // The quiet-watch polls below measure their 6s from here. A restart
         // would otherwise inherit a timestamp from before the phone went into
         // a pocket, and stack a redundant high-accuracy request on top of the
@@ -273,6 +282,14 @@ export function useGpsDistances(courseName, holeNumber) {
           },
           apply,
         );
+        // The cleanup ran while the watch was starting (scorecard left, wake
+        // restart): it found no `sub` to remove, so remove it here, and start
+        // no poll for a run that is over.
+        if (cancelled) {
+          try { sub?.remove?.(); } catch { /* web removeSubscription missing */ }
+          sub = null;
+          return;
+        }
         // Desktop browsers and some Android vendors deliver one fix and then
         // go silent — poll whenever the watch has been quiet for 6s.
         poll = setInterval(() => {
@@ -281,7 +298,13 @@ export function useGpsDistances(courseName, holeNumber) {
             .then(apply).catch(() => {});
         }, 5000);
       } catch {
-        if (!cancelled) setDenied(true);
+        // The provider would not start (location services off, permission
+        // revoked between the request and the watch): no GPS, so not granted
+        // either — the round tracker must not start on it.
+        if (!cancelled) {
+          setPermission(PERMISSION.DENIED);
+          loseFix();
+        }
       }
     })();
     return () => {
@@ -298,35 +321,33 @@ export function useGpsDistances(courseName, holeNumber) {
     };
   }, [hasGeometry, gpsEnabled, permRetry, wakeEpoch]);
 
+  // GPS health, independent of which distance `source` won. Lets the header
+  // tell "working but far away" apart from "no fix / denied / off" — all of
+  // which resolve to a tee distance and would otherwise look identical. One
+  // state (store/gpsPhase), so the status line, the permission the round
+  // tracker waits for and the fix on screen can never disagree.
+  const phase = gpsPhase({ enabled: gpsEnabled, permission, hasFix: fix != null });
+  const liveFix = showsFix(phase) ? fix : null; // off / denied: pretend no fix → tee path
+
   const resolved = useMemo(() => {
     if (!geometry) return { distances: null, source: 'gps' };
     return resolveScorecardDistances({
       courseName,
       holeNumber,
-      fix: gpsEnabled ? (fix?.pos ?? null) : null, // disabled = pretend no fix → tee path
+      fix: liveFix?.pos ?? null,
     });
-  }, [geometry, fix, courseName, holeNumber, gpsEnabled]);
+  }, [geometry, liveFix, courseName, holeNumber]);
 
   // True only when a live fix puts the player clearly past this hole's tee —
   // club recommendations then exclude the driver (a tee-only club). False
   // whenever we can't tell (no fix, no mapped tee), keeping the recommendation
   // unrestricted in planning/tee contexts.
   const offTee = useMemo(() => {
-    const pos = gpsEnabled ? (fix?.pos ?? null) : null;
+    const pos = liveFix?.pos ?? null;
     if (!pos || !geometry) return false;
     const start = holeFeatures(courseName, holeNumber)?.start;
     return !!start && haversineMeters(pos, start) > OFF_TEE_METERS;
-  }, [geometry, fix, courseName, holeNumber, gpsEnabled]);
-
-  // GPS health, independent of which distance `source` won. Lets the header
-  // tell "working but far away" apart from "no fix / denied / off" — all of
-  // which resolve to a tee distance and would otherwise look identical.
-  // 'disabled' → the setting is off (surface nothing); 'denied' → permission
-  // blocked; 'ok' → a live fix is held; 'acquiring' → granted, still waiting.
-  const fixState = !gpsEnabled ? 'disabled'
-    : denied ? 'denied'
-      : fix ? 'ok'
-        : 'acquiring';
+  }, [geometry, liveFix, courseName, holeNumber]);
 
   return {
     // Denied + no tee fallback would leave the header stuck on the fix
@@ -335,18 +356,18 @@ export function useGpsDistances(courseName, holeNumber) {
     // no tee): resolveScorecardDistances returns null there, and we must not
     // sit on the "Getting GPS fix" spinner forever.
     available: !!geometry
-      && (gpsEnabled ? (!denied || resolved.source === 'tee') : resolved.source === 'tee')
-      && !(fix != null && resolved.distances == null),
+      && (gpsEnabled ? (phase !== GPS_PHASE.DENIED || resolved.source === 'tee') : resolved.source === 'tee')
+      && !(liveFix != null && resolved.distances == null),
     // True whenever the course has mapped geometry at all — independent of the
     // live fix/permission state that gates `available`. Shot-marking UI keys
     // off this: with no map there is nowhere to place a shot.
     hasMap: hasGeometry,
     distances: resolved.distances,
     source: resolved.source, // 'gps' | 'tee' — the header renders FROM TEE for 'tee'
-    fixState, // 'ok' | 'acquiring' | 'denied' | 'disabled' — GPS health for the status line
-    permissionGranted: gpsEnabled && granted, // when-in-use permission held — the round tracker waits for it
-    accuracy: gpsEnabled ? (fix?.accuracy ?? null) : null,
-    position: gpsEnabled ? (fix?.pos ?? null) : null, // [lat, lng] — shared with the hole map
+    fixState: fixStateOf(phase), // 'ok' | 'acquiring' | 'denied' | 'disabled' — GPS health for the status line
+    permissionGranted: isPermissionHeld(phase), // when-in-use permission held — the round tracker waits for it
+    accuracy: liveFix?.accuracy ?? null,
+    position: liveFix?.pos ?? null, // [lat, lng] — shared with the hole map
     offTee, // past this hole's tee → club recommendations exclude the driver
   };
 }
