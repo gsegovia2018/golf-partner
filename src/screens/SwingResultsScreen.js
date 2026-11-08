@@ -33,8 +33,11 @@ import { normClub } from '../swing/checks';
 import { runAnalysis } from '../swing/runAnalysis';
 import { nativeBallOf } from '../swing/analyze';
 import {
-  markTotalOf, markedFromMarks, passDone, poseTimingUnchecked,
+  markTotalOf, poseTimingUnchecked,
 } from '../swing/markPass';
+import {
+  RUN, runTransition, runStopped, needsMarking,
+} from '../swing/lifecycle';
 import { reanalyzeForClub } from '../swing/reanalyze';
 import { shareSwingExport } from '../swing/shareExport';
 import { deleteSharedSwing } from '../store/swingShareStore';
@@ -307,7 +310,7 @@ export function SwingResultsView({
       {header}
       <ScrollView ref={scroll} style={s.scroll} contentContainerStyle={s.content}>
         {topSlot}
-        {phase === 'error' ? (
+        {runStopped(phase) ? (
           <>
             <ErrorSlot
               s={s}
@@ -608,7 +611,8 @@ export default function SwingResultsScreen({ navigation, route }) {
   useSyncExternalStore(subscribeSwings, getSwingsVersion);
   const row = getSwing(swingId);
 
-  const [phase, setPhase] = useState('loading'); // loading | processing | ready | error
+  const [phase, setPhaseNow] = useState(RUN.LOADING); // swing/lifecycle.js: loading | processing | ready | error | cancelled
+  const move = useCallback((event) => setPhaseNow((p) => runTransition(p, event)), []);
   const [data, setData] = useState({ analysis: null, pose: null, marks: null });
   const [progress, setProgress] = useState(null);
   const [error, setError] = useState(null);
@@ -622,6 +626,7 @@ export default function SwingResultsScreen({ navigation, route }) {
   dataRef.current = data;
   const alive = useRef(true);
   const cancelled = useRef(false);
+  const userCancelled = useRef(false); // Cancel, not leaving: only the golfer's Cancel is stored on the swing
   const started = useRef(false);
   const poseRef = useRef(null);
 
@@ -641,37 +646,44 @@ export default function SwingResultsScreen({ navigation, route }) {
     if (started.current) return;
     started.current = true;
     cancelled.current = false;
+    userCancelled.current = false;
     setError(null);
     setProgress({ stage: 'reading' });
-    setPhase('processing');
+    move('start');
     const res = await runAnalysis(swingId, {
       onProgress: (p) => { if (alive.current) setProgress(p); },
       isCancelled: () => cancelled.current,
     });
     started.current = false;
     if (res.cancelled) {
-      await markSwingFailed(swingId, 'cancelled');
-      if (alive.current) { setError('cancelled'); setPhase('error'); }
+      // Leaving the screen (or a delete) is not a cancel: the row stays pending and opens into a new run.
+      if (userCancelled.current) await markSwingFailed(swingId, 'cancelled');
+      if (alive.current) { setError('cancelled'); move('cancel'); }
     } else if (res.error) {
-      if (alive.current) { setError(res.error); setErrorDetail(res.detail ?? null); setPhase('error'); }
+      if (alive.current) { setError(res.error); setErrorDetail(res.detail ?? null); move('failed'); }
     } else if (alive.current) {
+      move('done');
       toMarking(); // the stills and the address / impact seeds are in: the golfer marks next
     }
-  }, [swingId, toMarking]);
+  }, [swingId, toMarking, move]);
 
   useEffect(() => {
     alive.current = true;
+    const fail = (code, detail = null) => { setError(code); setErrorDetail(detail); move('failed'); };
     (async () => {
       if (!getSwing(swingId)) await hydrateSwings();
+      if (!alive.current) return;
       const r = getSwing(swingId);
-      if (!r) { setError('failed'); setPhase('error'); return; }
+      if (!r) { fail('failed'); return; }
       if (r.status === 'ready') {
-        if (!passDone(r.marked ?? markedFromMarks(await readMarks(swingId)))) { if (alive.current) toMarking(); return; }
-        if (await load()) { if (alive.current) setPhase('ready'); } else { setError('failed'); setPhase('error'); }
+        const marks = r.marked ? undefined : await readMarks(swingId);
+        if (!alive.current) return;
+        if (needsMarking(r, marks ?? null)) { toMarking(); return; }
+        const ok = await load();
+        if (!alive.current) return;
+        if (ok) move('loaded'); else fail('failed');
       } else if (r.status === 'error') {
-        setError(r.error || 'failed');
-        setErrorDetail(r.errorDetail ?? null);
-        setPhase('error');
+        fail(r.error || 'failed', r.errorDetail ?? null);
       } else {
         start();
       }
@@ -680,14 +692,15 @@ export default function SwingResultsScreen({ navigation, route }) {
       alive.current = false;
       cancelled.current = true;
       // Leaving mid-run stops pass 2 too: a late save must never land after the golfer moved on.
-      if (started.current) { try { nativeApi()?.cancelAnalysis?.(); } catch { /* best effort */ } }
+      // The swing is not marked: it stays pending and opens into a new run (the list says it stopped).
+      if (started.current) { try { nativeApi()?.cancelAnalysis?.('analysis'); } catch { /* best effort */ } }
     };
   }, [swingId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Coming back from Edit marks: the analysis was recomputed there.
   useEffect(() => navigation.addListener?.('focus', () => {
     setPlaced(null); // whatever Edit marks changed, Undo must not write the pre-trip marks back
-    if (phase === 'ready' && !started.current) { poseRef.current = null; load(); }
+    if (phase === RUN.READY && !started.current) { poseRef.current = null; load(); }
   }), [navigation, phase, load]);
 
   const onNeedStills = useCallback(async (frame) => {
@@ -750,7 +763,8 @@ export default function SwingResultsScreen({ navigation, route }) {
 
   const onCancel = () => {
     cancelled.current = true;
-    try { nativeApi()?.cancelAnalysis?.(); } catch { /* best effort */ }
+    userCancelled.current = true;
+    try { nativeApi()?.cancelAnalysis?.('analysis'); } catch { /* best effort */ }
     navigation.goBack();
   };
   const onRetry = () => { started.current = false; setErrorDetail(null); start(); };
@@ -776,7 +790,7 @@ export default function SwingResultsScreen({ navigation, route }) {
         style: 'destructive',
         onPress: async () => {
           cancelled.current = true;
-          try { nativeApi()?.cancelAnalysis?.(); } catch { /* best effort */ }
+          try { nativeApi()?.cancelAnalysis?.('analysis'); } catch { /* best effort */ }
           try {
             if (shared) await deleteSharedSwing(swingId); else await deleteSwing(swingId);
           } catch {
@@ -808,7 +822,7 @@ export default function SwingResultsScreen({ navigation, route }) {
             await saveMarks(swingId, marks);
             await saveAnalysis(swingId, next);
             if (!alive.current) return;
-            if (!passDone(getSwing(swingId)?.marked)) toMarking();
+            if (needsMarking(getSwing(swingId))) toMarking();
             else setData({ analysis: next, pose: cur.pose, marks });
           } catch {
             Alert.alert(T.switchFailed);

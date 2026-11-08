@@ -19,6 +19,7 @@ jest.mock('../../store/swingStore', () => ({
   subscribeSwings: jest.fn(() => () => {}),
   getSwingsVersion: jest.fn(() => 0),
   getSwings: jest.fn(() => []),
+  isSwingRunning: jest.fn(() => false),
   getSwingProfile: jest.fn(() => ({ heightCm: null, handedness: 'right', asked: true })),
   hydrateSwings: jest.fn(() => Promise.resolve()),
   createSwing: jest.fn(),

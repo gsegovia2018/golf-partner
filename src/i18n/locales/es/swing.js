@@ -16,6 +16,7 @@ export default {
   'swing.home.updateTitle': 'Actualiza la app para analizar swings',
   'swing.home.updateBody': 'Esta versión de Golf Partner aún no puede grabar ni analizar. Tus swings guardados siguen aquí.',
   'swing.home.analysing': 'Analizando',
+  'swing.home.stopped': 'Análisis detenido',
   'swing.home.failed': 'No se pudo analizar',
   'swing.home.noFault': 'Sin fallos claros',
   'swing.home.rowActions': 'Acciones del swing',

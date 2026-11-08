@@ -92,6 +92,7 @@ export const SWING_STRINGS = build({
     updateTitle: L,
     updateBody: L,
     analysing: L,
+    stopped: L,
     failed: L,
     noFault: L,
     markProgress: (n, of) => t('swing.home.markProgress', { n, of }),

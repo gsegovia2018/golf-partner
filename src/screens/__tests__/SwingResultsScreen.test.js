@@ -948,6 +948,24 @@ describe('SwingResultsScreen: a swing still to analyse', () => {
     expect(cancel).toHaveBeenCalled();
   });
 
+  test('leaving mid-run is not a cancel: the swing is never marked failed, so it stays to analyse again', async () => {
+    let opts;
+    runAnalysis.mockImplementation((id, o) => { opts = o; return new Promise((r) => { opts.settle = r; }); });
+    const { findAllByText, unmount } = setup({ row: PENDING });
+    await findAllByText(T.stages.reading);
+    unmount();
+    expect(opts.isCancelled()).toBe(true);
+    await act(async () => { opts.settle({ cancelled: true }); });
+    expect(store.markSwingFailed).not.toHaveBeenCalled();
+  });
+
+  test('a run cancelled from elsewhere (not by Cancel) offers a retry without storing a failure', async () => {
+    runAnalysis.mockResolvedValueOnce({ cancelled: true });
+    const { findByLabelText } = setup({ row: PENDING });
+    expect(await findByLabelText(T.retry)).toBeTruthy();
+    expect(store.markSwingFailed).not.toHaveBeenCalled();
+  });
+
   test('D12: no_pose says "No golfer found" and offers to record again', async () => {
     runAnalysis.mockResolvedValue({ error: 'no_pose' });
     const { findByText, getByText, getByLabelText, navigation } = setup({ row: PENDING });
