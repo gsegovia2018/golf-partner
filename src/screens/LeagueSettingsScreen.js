@@ -68,16 +68,24 @@ export default function LeagueSettingsScreen({ navigation, route }) {
   const [feeText, setFeeText] = useState('');
   const [participation, setParticipation] = useState(0);
   const [format, setFormat] = useState('stableford');
+  // Save, fees, roles, archive, leave and delete are one action at a time.
+  // The ref is the guard (a tap before `busy` re-renders still sees it);
+  // `busy` / `deleteBusy` drive the disabled rows and the delete sheet.
+  const actionRef = useRef(false);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
+  const savedTimerRef = useRef(null);
+  useEffect(() => () => clearTimeout(savedTimerRef.current), []);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState(null);
   const seededRef = useRef(false);
-  // The admin's "Sharing" section: { enabled, token } once loaded; busy while a
+  // The admin's "Sharing" section: null while loading, then
+  // { status: 'ready', enabled, token } or { status: 'failed' }; busy while a
   // switch or a new link is in flight; notice/error under the rows.
   const [board, setBoard] = useState(null);
   const [boardBusy, setBoardBusy] = useState(false);
+  const boardBusyRef = useRef(false);
   const [boardNote, setBoardNote] = useState(null);
   const [rotateOpen, setRotateOpen] = useState(false);
 
@@ -127,28 +135,30 @@ export default function LeagueSettingsScreen({ navigation, route }) {
     if (!amAdmin || board) return undefined;
     let alive = true;
     getLeagueShareLink(leagueId)
-      .then((token) => { if (alive) setBoard({ enabled: !!token, token }); })
+      .then((token) => { if (alive) setBoard({ status: 'ready', enabled: !!token, token }); })
       // Retry (or pull to refresh) clears it and loads again.
-      .catch(() => { if (alive) setBoard({ failed: true }); });
+      .catch(() => { if (alive) setBoard({ status: 'failed' }); });
     return () => { alive = false; };
   }, [amAdmin, board, leagueId]);
 
   function onRefresh() {
-    if (board?.failed) setBoard(null);
+    if (board?.status === 'failed') setBoard(null);
     return refresh();
   }
 
   async function boardAction(run, doneKey = null) {
-    if (boardBusy) return;
+    if (boardBusyRef.current) return;
+    boardBusyRef.current = true;
     setBoardBusy(true);
     setBoardNote(null);
     try {
       const next = await run();
-      setBoard(next);
+      setBoard({ status: 'ready', enabled: !!next?.enabled, token: next?.token ?? null });
       if (doneKey) setBoardNote({ key: doneKey });
     } catch {
       setBoardNote({ key: 'league.share.settings.failed', error: true });
     } finally {
+      boardBusyRef.current = false;
       setBoardBusy(false);
     }
   }
@@ -194,7 +204,8 @@ export default function LeagueSettingsScreen({ navigation, route }) {
     && !!pointsTable && Number.isFinite(cap) && cap >= 0 && cap <= 54 && feeCents != null;
 
   async function act(action) {
-    if (busy) return;
+    if (actionRef.current) return false;
+    actionRef.current = true;
     setBusy(true);
     try {
       await action();
@@ -203,6 +214,7 @@ export default function LeagueSettingsScreen({ navigation, route }) {
       fail(e);
       return false;
     } finally {
+      actionRef.current = false;
       setBusy(false);
     }
   }
@@ -219,7 +231,9 @@ export default function LeagueSettingsScreen({ navigation, route }) {
     });
     if (ok) {
       setSaved(true);
-      setTimeout(() => setSaved(false), 2000);
+      // A newer save restarts the 2 s; unmount cancels it.
+      clearTimeout(savedTimerRef.current);
+      savedTimerRef.current = setTimeout(() => setSaved(false), 2000);
     }
   }
 
@@ -257,7 +271,8 @@ export default function LeagueSettingsScreen({ navigation, route }) {
   }
 
   async function runDelete() {
-    if (deleteBusy) return;
+    if (actionRef.current) return;
+    actionRef.current = true;
     setDeleteBusy(true);
     setDeleteError(null);
     try {
@@ -268,6 +283,7 @@ export default function LeagueSettingsScreen({ navigation, route }) {
     } catch (e) {
       setDeleteError(leagueErrorText(e) || t('league.settings.errorGenericDot'));
     } finally {
+      actionRef.current = false;
       setDeleteBusy(false);
     }
   }
@@ -442,19 +458,19 @@ export default function LeagueSettingsScreen({ navigation, route }) {
           <>
             <Text style={s.sectionLabel}>{t('league.share.settings.section')}</Text>
             <View style={s.card}>
-              <View style={[s.adminRow, board?.enabled && s.rowDivider]}>
+              <View style={[s.adminRow, board?.status === 'ready' && board.enabled && s.rowDivider]}>
                 <View style={{ flex: 1 }}>
                   <Text style={s.readLabel}>{t('league.share.settings.switch')}</Text>
-                  <Text style={board?.failed ? s.errorText : s.readValue}>
-                    {t(board?.failed ? 'league.share.settings.loadFailed'
-                      : board?.enabled === false ? 'league.share.settings.off' : 'league.share.settings.on')}
+                  <Text style={board?.status === 'failed' ? s.errorText : s.readValue}>
+                    {t(board?.status === 'failed' ? 'league.share.settings.loadFailed'
+                      : board?.status === 'ready' && !board.enabled ? 'league.share.settings.off' : 'league.share.settings.on')}
                   </Text>
                 </View>
-                {board?.failed ? (
+                {board?.status === 'failed' ? (
                   <TouchableOpacity style={s.retryBtn} onPress={() => setBoard(null)} accessibilityRole="button">
                     <Text style={s.secondaryText}>{t('common.retry')}</Text>
                   </TouchableOpacity>
-                ) : board ? (
+                ) : board?.status === 'ready' ? (
                   <Switch
                     value={!!board.enabled}
                     onValueChange={(v) => boardAction(() => setLeaguePublicBoard(leagueId, v))}
@@ -464,7 +480,8 @@ export default function LeagueSettingsScreen({ navigation, route }) {
                   />
                 ) : <ActivityIndicator color={theme.accent.primary} />}
               </View>
-              {!!board?.enabled && !!board.token && (
+              {board?.status === 'ready' && board.enabled && !!board.token && (
+
                 <>
                   <View style={[s.readRow, s.rowDivider]}>
                     <Text selectable style={s.linkValue}>
