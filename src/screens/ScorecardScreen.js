@@ -807,9 +807,9 @@ export default function ScorecardScreen({ navigation, route }) {
   // it is assigned to mark (`marker`); every other card is read-only.
   const editable = useCallback((playerId) => {
     if (!official) return !viewOnly;
-    // Once this device's holder has attested their card (Task 16) the official
-    // branch is read-only for them — no more edits to any card on this device.
-    if (officialData.hasAttested) return false;
+    // Read-only unless the round is live, the party open and this device's
+    // holder has not attested (officialRoundPhase canScore).
+    if (!officialData.canScore) return false;
     return officialData.editableSource(playerId) !== null;
   }, [official, officialData, viewOnly]);
 
