@@ -7,7 +7,7 @@ import { useTheme } from '../theme/ThemeContext';
 import { buttonStyles } from '../components/ui/Buttons';
 import LeagueHero from '../components/league/LeagueHero';
 import { useT, formatNumber, formatDate } from '../i18n';
-import { supabase } from '../lib/supabase';
+import { signOut } from '../lib/signOut';
 import { signInAnonymously } from '../lib/oauth';
 import { attachEmailToGuest, isEmailTakenError } from '../lib/guestAccount';
 import {
@@ -100,7 +100,7 @@ export default function JoinLeagueLinkScreen({ code }) {
 
   async function dropGuest() {
     stepsRef.current = { guest: false, email: false };
-    try { await supabase.auth.signOut(); } catch { /* already signed out */ }
+    try { await signOut(); } catch { /* already signed out */ }
   }
 
   async function handleJoin() {

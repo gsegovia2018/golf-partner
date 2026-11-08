@@ -15,7 +15,7 @@ import * as ImageManipulator from 'expo-image-manipulator';
 import { useTheme } from '../theme/ThemeContext';
 import { useAuth } from '../context/AuthContext';
 import { semantic } from '../theme/tokens';
-import { supabase } from '../lib/supabase';
+import { signOut as endSession } from '../lib/signOut';
 import {
   loadProfile, loadCachedProfile, clearCachedProfile, upsertProfile, uploadAvatar, isUsernameAvailable,
 } from '../store/profileStore';
@@ -275,7 +275,7 @@ export default function ProfileScreen({ navigation, route }) {
     // is no reason to keep it around once they sign out.
     await clearFeedSnapshot();
     await clearCachedProfile();
-    await supabase.auth.signOut();
+    await endSession();
   }
 
   // The unsaved-changes confirmation lives in the `beforeRemove` listener

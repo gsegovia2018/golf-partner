@@ -15,7 +15,7 @@ import { defaultMemberHandicap, parseMemberHandicap } from '../store/leagueDraft
 import { formatEuros, currentMonthKey } from '../store/leagueView';
 import { isMedalFormat } from '../store/leagueStandings';
 import { useAuth } from '../context/AuthContext';
-import { supabase } from '../lib/supabase';
+import { signOut } from '../lib/signOut';
 import { attachEmailToGuest, isEmailTakenError } from '../lib/guestAccount';
 import { consumeJustJoined, requestLoginTab } from '../lib/leagueJoinHandoff';
 import GuestIdentityFields, { guestIdentityErrors } from '../components/league/GuestIdentityFields';
@@ -104,7 +104,7 @@ export default function JoinLeagueScreen({ navigation, route }) {
       confirmLabel: t('league.join.logIn'),
       cancelLabel: t('league.join.stayGuest'),
     });
-    if (yes) { requestLoginTab(); supabase.auth.signOut().catch(() => {}); }
+    if (yes) { requestLoginTab(); signOut().catch(() => {}); }
   }
 
   // Claim one of the admin's reserved spots (or back to none): its handicap
