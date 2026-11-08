@@ -151,7 +151,7 @@ function dropRunning(lanes) {
   const r = queue.running;
   if (!r || r.dropped || !lanes.includes(r.lane)) return;
   drop(r);
-  try { nativeApi()?.cancelAnalysis?.(); } catch { /* the job just runs to its end */ }
+  try { nativeApi()?.cancelAnalysis?.('frames'); } catch { /* the job just runs to its end */ }
 }
 
 function logTiming(entry) {

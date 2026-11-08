@@ -36,6 +36,8 @@ export default function SwingShareSheet({ visible, onClose, swingId, row }) {
   const [error, setError] = useState(null);
   const [copied, setCopied] = useState(false);
   const token = row?.share?.token ?? null;
+  // a share cut short (swingShareStore): the server has the link, closed to the public; it can be stopped
+  const unfinished = !!token && row?.share?.state === 'uploading';
   const url = token ? swingShareUrl(shareOrigin(), token) : null;
   const tooBig = (row?.bytes ?? 0) > MAX_VIDEO_UPLOAD_BYTES;
 
@@ -78,7 +80,7 @@ export default function SwingShareSheet({ visible, onClose, swingId, row }) {
     <BottomSheet visible={visible} onClose={busy ? () => {} : onClose} sheetStyle={s.sheet}>
       <View testID="swing-share-sheet">
         <Text style={[ty.title, s.title]} accessibilityRole="header">{S.title}</Text>
-        {token && !uploading ? (
+        {token && !unfinished && !uploading ? (
           <>
             <View style={s.linkRow}>
               <Feather name="link" size={18} color={theme.accent.primary} />
@@ -107,6 +109,11 @@ export default function SwingShareSheet({ visible, onClose, swingId, row }) {
               accessibilityLabel={S.upload}
               testID="swing-share-upload"
             />
+            {unfinished && !uploading ? (
+              <PressableScale style={s.stopBtn} onPress={stop} disabled={!!busy} accessibilityRole="button" accessibilityLabel={S.stop} testID="swing-share-stop">
+                <Text style={[s.stopText, { color: tone.red }]}>{busy === 'stopping' ? '…' : S.stop}</Text>
+              </PressableScale>
+            ) : null}
           </>
         )}
         {error ? <Text style={[ty.body, s.error, { color: tone.red }]} accessibilityLiveRegion="polite">{error}</Text> : null}

@@ -73,11 +73,59 @@ describe('shareSwing', () => {
     expect(supabase.rpc.mock.calls[0][1].p_title).toBeNull();
   });
 
-  test('a failed upload stops before the link is finished or remembered', async () => {
-    mockBucket.upload.mockResolvedValueOnce({ data: null, error: { message: 'Payload too large' } });
+  test('the token is kept as soon as the link is opened (uploading), before any file goes up', async () => {
+    const order = [];
+    swingStore.setSwingShare.mockImplementation(async (_id, share) => { order.push(['row', share?.state ?? 'ready']); });
+    mockBucket.upload.mockImplementation(async (path) => { order.push(['upload', path]); return { data: {}, error: null }; });
+    await shareSwing('s1');
+    expect(order[0]).toEqual(['row', 'uploading']);
+    expect(order[1][0]).toBe('upload');
+    expect(order.at(-1)).toEqual(['row', 'ready']);
+    expect(swingStore.setSwingShare).toHaveBeenLastCalledWith('s1', { token: 'TOKEN_abcdefghijklmnopqrstu', at: expect.any(String) });
+  });
+
+  test('a first share that fails mid-way removes what went up and closes the link, so nothing is left on the server', async () => {
+    const T = 'TOKEN_abcdefghijklmnopqrstu';
+    let share = null;
+    swingStore.getSwing.mockImplementation(() => ({ ...ROW, share }));
+    swingStore.setSwingShare.mockImplementation(async (_id, v) => { share = v; });
+    mockBucket.upload.mockResolvedValueOnce({ data: {}, error: null }).mockResolvedValueOnce({ data: null, error: { message: 'Payload too large' } });
+    mockBucket.list.mockResolvedValue({ data: [], error: null });
+    mockBucket.remove.mockResolvedValue({ data: [], error: null });
     await expect(shareSwing('s1')).rejects.toThrow('Payload too large');
     expect(supabase.rpc).not.toHaveBeenCalledWith('finish_swing_share', expect.anything());
-    expect(swingStore.setSwingShare).not.toHaveBeenCalled();
+    expect(mockBucket.remove).toHaveBeenCalledWith([`${T}/video.mp4`, `${T}/share.json`]);
+    expect(supabase.rpc).toHaveBeenCalledWith('end_swing_share', { p_token: T });
+    expect(share).toBeNull();
+  });
+
+  test('when that clean-up fails too, the token stays (uploading), so Stop sharing or a delete can still close it', async () => {
+    let share = null;
+    swingStore.getSwing.mockImplementation(() => ({ ...ROW, share }));
+    swingStore.setSwingShare.mockImplementation(async (_id, v) => { share = v; });
+    mockBucket.upload.mockRejectedValue(new Error('offline'));
+    mockBucket.list.mockRejectedValue(new Error('offline'));
+    await expect(shareSwing('s1')).rejects.toMatchObject({ offline: true });
+    expect(share).toEqual({ token: 'TOKEN_abcdefghijklmnopqrstu', at: null, state: 'uploading' });
+  });
+
+  test('sharing again replaces the files under the same link: stills it no longer has go, a failure keeps the link stoppable', async () => {
+    const T = 'TOKEN_abcdefghijklmnopqrstu';
+    let share = { token: T, at: '2026-11-01T00:00:00.000Z' };
+    swingStore.getSwing.mockImplementation(() => ({ ...ROW, share }));
+    swingStore.setSwingShare.mockImplementation(async (_id, v) => { share = v; });
+    mockBucket.list.mockResolvedValue({ data: [{ name: '10.jpg' }, { name: '30.jpg' }, { name: '52.jpg' }], error: null });
+    mockBucket.remove.mockResolvedValue({ data: [], error: null });
+    await shareSwing('s1');
+    expect(mockBucket.remove).toHaveBeenCalledWith([`${T}/frames/30.jpg`]);
+    expect(share).toEqual({ token: T, at: expect.any(String) });
+
+    jest.clearAllMocks();
+    mockBucket.upload.mockResolvedValue({ data: null, error: { message: 'boom' } });
+    await expect(shareSwing('s1')).rejects.toThrow('boom');
+    expect(mockBucket.remove).not.toHaveBeenCalled(); // the link was live before: it is not torn down
+    expect(supabase.rpc).not.toHaveBeenCalledWith('end_swing_share', expect.anything());
+    expect(share).toMatchObject({ token: T, state: 'uploading' });
   });
 
   test('no video or no analysis: nothing is sent', async () => {

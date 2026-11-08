@@ -58,6 +58,8 @@ describe('mode choice and fps pill', () => {
 describe('captureReducer', () => {
   const run = (...actions) => actions.reduce(captureReducer, initialCaptureState);
   const take = { path: 'file:///cache/t.mp4', fps: 240, durationMs: 4100 };
+  const recording = [{ type: 'modes', modes: [m(240, true)] }, { type: 'ready' }, { type: 'start' }, { type: 'started' }];
+  const toReview = [...recording, { type: 'stop' }, { type: 'stopped', take }];
 
   test('record → stop → review; the camera is not mounted in review', () => {
     let s = run({ type: 'modes', modes: [m(240, true)] }, { type: 'ready' });
@@ -80,7 +82,7 @@ describe('captureReducer', () => {
   });
 
   test('retake drops the take and remounts a fresh camera', () => {
-    const before = run({ type: 'modes', modes: [m(240, true)] }, { type: 'stopped', take });
+    const before = run(...toReview);
     const s = captureReducer(before, { type: 'retake' });
     expect(s).toMatchObject({ phase: 'live', take: null, ready: false });
     expect(s.cameraKey).toBe(before.cameraKey + 1);
@@ -88,7 +90,7 @@ describe('captureReducer', () => {
 
   test('analyse only from review; a failed save returns to review', () => {
     expect(run({ type: 'analyse' }).phase).toBe('loading');
-    const s = run({ type: 'stopped', take }, { type: 'analyse' });
+    const s = run(...toReview, { type: 'analyse' });
     expect(s.phase).toBe('saving');
     expect(captureReducer(s, { type: 'saveFailed' })).toMatchObject({ phase: 'review', error: 'save' });
   });
@@ -108,6 +110,31 @@ describe('captureReducer', () => {
     expect(s).toMatchObject({ phase: 'live', error: 'camera', ready: false });
     // Retry remounts the camera and clears it.
     expect(captureReducer(s, { type: 'retryCamera' })).toMatchObject({ error: null, cameraKey: s.cameraKey + 1 });
+  });
+
+  test('a take arrives only while recording or stopping', () => {
+    const live = run({ type: 'modes', modes: [m(240, true)] }, { type: 'ready' });
+    expect(captureReducer(live, { type: 'stopped', take })).toBe(live);
+    expect(run(...recording, { type: 'stopped', take }).phase).toBe('review'); // native stopped on its own
+    const saving = run(...toReview, { type: 'analyse' });
+    expect(captureReducer(saving, { type: 'stopped', take })).toBe(saving);
+  });
+
+  test('a late interruption or start/stop rejection never drops the take under review', () => {
+    const review = run(...toReview);
+    expect(captureReducer(review, { type: 'interrupted' })).toBe(review);
+    expect(captureReducer(review, { type: 'failed', error: 'failed' })).toBe(review);
+    const live = run({ type: 'modes', modes: [m(240, true)] }, { type: 'ready' });
+    expect(captureReducer(live, { type: 'interrupted' })).toBe(live); // nothing was recording
+    expect(run(...recording, { type: 'interrupted' })).toMatchObject({ phase: 'live', error: 'interrupted' });
+    expect(run(...recording, { type: 'stop' }, { type: 'failed', error: 'short' })).toMatchObject({ phase: 'live', error: 'short' });
+  });
+
+  test('Retry belongs to the camera error: without one it does nothing, and it never leaves review', () => {
+    const live = run({ type: 'modes', modes: [m(240, true)] }, { type: 'ready' });
+    expect(captureReducer(live, { type: 'retryCamera' })).toBe(live);
+    const review = { ...run(...toReview), error: 'camera' };
+    expect(captureReducer(review, { type: 'retryCamera' })).toMatchObject({ phase: 'review', error: null, take });
   });
 
   test('backgrounding resets ready until the camera reports ready again', () => {
