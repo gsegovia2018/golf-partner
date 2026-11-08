@@ -55,6 +55,8 @@ import { useT, t as translate, t as tNow, formatNumber, formatDate } from '../i1
 import { applyFinalStrokes, finalStrokeList, finalStrokesRecord } from '../store/leagueFinal';
 import { circleText } from '../theme/circleText';
 import useWizard from '../hooks/useWizard';
+import ConfirmModal, { useConfirm } from './home/ConfirmModal';
+import { makeStyles as makeHomeStyles } from './home/homeStyles';
 
 // Deep green used for the Review hero band — fixed in both themes so white
 // hero text always has strong contrast.
@@ -63,27 +65,6 @@ const HERO_GREEN = '#024d36';
 // Stable id for a round so React keys / removal survive reordering.
 let _roundIdSeq = 0;
 function newRoundId() { return `setup-r${Date.now()}-${_roundIdSeq++}`; }
-
-// The league announce failed: start a normal game instead, or stay here.
-async function askStartWithoutLeague(leagueName, reason) {
-  const title = tNow('league.cards.failTitle');
-  const message = tNow('league.setup.failMessage', { reason, league: leagueName });
-  if (Platform.OS === 'web') return window.confirm(`${title}\n\n${message}`);
-  return new Promise((resolve) => Alert.alert(
-    title, message,
-    [{ text: tNow('common.cancel'), style: 'cancel', onPress: () => resolve(false) },
-     { text: tNow('league.setup.startNormal'), onPress: () => resolve(true) }],
-  ));
-}
-
-async function confirmDialog(title, message, confirmLabel = translate('setup.screen.remove')) {
-  if (Platform.OS === 'web') return window.confirm(`${title}\n\n${message}`);
-  return new Promise((resolve) => Alert.alert(
-    title, message,
-    [{ text: translate('setup.screen.cancel'), style: 'cancel', onPress: () => resolve(false) },
-     { text: confirmLabel, style: 'destructive', onPress: () => resolve(true) }],
-  ));
-}
 
 function buildGameName(courseName) {
   const stamp = formatDate(new Date(), 'day');
@@ -211,6 +192,17 @@ export default function SetupScreen({ navigation, route }) {
     : [];
   // A switch already on (the board's "Play with the app") waits for the list.
   const leagueChecking = leagueCheckingLeagues || (leagueListMode && leagueOn && leagueStatus.loading);
+  const { confirm, confirmState, resolveConfirm } = useConfirm();
+  const confirmStyles = useMemo(() => makeHomeStyles(theme), [theme]);
+  const confirmRemove = (title, message) => confirm({
+    title, message, confirmLabel: translate('setup.screen.remove'), destructive: true,
+  });
+  // The league announce failed: start a normal game instead, or stay here.
+  const askStartWithoutLeague = (leagueName, reason) => confirm({
+    title: tNow('league.cards.failTitle'),
+    message: tNow('league.setup.failMessage', { reason, league: leagueName }),
+    confirmLabel: tNow('league.setup.startNormal'),
+  });
   const t = useT();
 
   // The league Final (LeagueFinalScreen): { leagueId, strokes by user id }.
@@ -380,7 +372,7 @@ export default function SetupScreen({ navigation, route }) {
 
   async function removePlayer(id) {
     const player = players.find((p) => p.id === id);
-    const ok = await confirmDialog(
+    const ok = await confirmRemove(
       t('setup.screen.removePlayerTitle'),
       t(isGame ? 'setup.screen.removePlayerGame' : 'setup.screen.removePlayerTournament', {
         name: player?.name ?? t('setup.screen.thisPlayer'),
@@ -422,7 +414,8 @@ export default function SetupScreen({ navigation, route }) {
     // Setup-stage rounds carry no entered scores yet, but a course may have
     // been configured — still confirm so a stray tap doesn't wipe holes/tees.
     const hasCourse = !!(round?.courseName || '').trim();
-    const ok = await confirmDialog(
+    const ok = await confirmRemove(
+
       t('setup.screen.removeRoundTitle'),
       hasCourse
         ? t('setup.screen.removeRoundCourse', { n: index + 1, course: round.courseName })
@@ -1377,6 +1370,7 @@ export default function SetupScreen({ navigation, route }) {
         onRequestClose={requestClosePostCreateInvite}
         onShare={sharePostCreateInvite}
       />
+      <ConfirmModal state={confirmState} onResult={resolveConfirm} s={confirmStyles} />
     </ScreenContainer>
   );
 }
