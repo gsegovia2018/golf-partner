@@ -265,6 +265,27 @@ describe('saveAnalysis / marks', () => {
     await store.markSwingFailed(row.id, 'no_pose');
     expect(store.getSwing(row.id)).toMatchObject({ status: 'error', error: 'no_pose' });
   });
+
+  it('markSwingFailed never downgrades a ready swing (a late failure or cancel)', async () => {
+    const row = await store.createSwing({ videoUri: 'file:///picked/clip.mp4' });
+    await store.saveAnalysis(row.id, analysisFixture);
+    await store.markSwingFailed(row.id, 'failed');
+    await store.markSwingFailed(row.id, 'cancelled');
+    expect(store.getSwing(row.id)).toMatchObject({ status: 'ready' });
+    expect(store.getSwing(row.id).error).toBeUndefined();
+  });
+
+  it('a pending swing being analysed in this process is running; the flag is not stored', async () => {
+    const row = await store.createSwing({ videoUri: 'file:///picked/clip.mp4' });
+    const seen = jest.fn();
+    store.subscribeSwings(seen);
+    store.setSwingRunning(row.id, true);
+    expect(store.isSwingRunning(row.id)).toBe(true);
+    expect(seen).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(JSON.parse(await AsyncStorage.getItem('golf_swings.v1')))).not.toMatch(/running/);
+    store.setSwingRunning(row.id, false);
+    expect(store.isSwingRunning(row.id)).toBe(false);
+  });
 });
 
 describe('rename and delete', () => {
@@ -435,7 +456,7 @@ describe('the marking pass on the row (D26) and the club per video (D27)', () =>
 
   it('a first save while pass 2 still runs keeps the swing pending (not resumable); the final save makes it ready', async () => {
     const row = await store.createSwing({ videoUri: 'file:///picked/clip.mp4' });
-    await store.saveAnalysis(row.id, analysisFixture, { status: 'pending' });
+    await store.saveAnalysis(row.id, analysisFixture, { event: 'partial' });
     expect(store.getSwing(row.id)).toMatchObject({ status: 'pending', marked: { state: 'none', count: 0 } });
     await store.saveAnalysis(row.id, analysisFixture);
     expect(store.getSwing(row.id).status).toBe('ready');

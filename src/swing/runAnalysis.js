@@ -25,7 +25,7 @@ import { frameOfKey } from './checkpointChecks';
 import { failureOf } from './failureReport';
 import { APPROX_FPS } from './fpsModel';
 import {
-  getSwing, getSwingProfile, swingVideoUri, saveAnalysis, markSwingFailed, readMarks,
+  getSwing, getSwingProfile, swingVideoUri, saveAnalysis, markSwingFailed, readMarks, setSwingRunning,
 } from '../store/swingStore';
 
 // The frames pass 2 decodes and asks the club detector about: the seven positions and the finish
@@ -72,7 +72,27 @@ export function pass2Ball(userBall, nativeBall) {
   return nativeBall ?? null;
 }
 
-export async function runAnalysis(swingId, { onProgress = () => {}, onPartial = () => {}, isCancelled = () => false } = {}) {
+// The run going on per swing in this process. A new run of the same swing (Results opened again
+// while the last one is still winding down after a cancel) waits for it: native runs one analysis
+// at a time and would answer ERR_BUSY.
+const RUNS = new Map();
+
+export function runAnalysis(swingId, opts) {
+  const prev = RUNS.get(swingId);
+  const run = (async () => {
+    if (prev) await prev;
+    setSwingRunning(swingId, true);
+    try {
+      return await runOnce(swingId, opts);
+    } finally {
+      if (RUNS.get(swingId) === run) { RUNS.delete(swingId); setSwingRunning(swingId, false); }
+    }
+  })();
+  RUNS.set(swingId, run);
+  return run;
+}
+
+async function runOnce(swingId, { onProgress = () => {}, onPartial = () => {}, isCancelled = () => false } = {}) {
   const api = nativeApi();
   if (!api) return { error: 'update' };
   const row = getSwing(swingId);
@@ -126,7 +146,7 @@ export async function runAnalysis(swingId, { onProgress = () => {}, onPartial = 
     const opts = { ...base, probe };
     const a1 = analyze(pose, opts);
     if (a1.error) return await fail(a1.error);
-    await saveAnalysis(swingId, a1, { pose, probe, status: 'pending' });
+    await saveAnalysis(swingId, a1, { pose, probe, event: 'partial' });
     first = a1;
     onPartial(first);
     onProgress({ stage: 'planes', probe, view: a1.view }); // the processing screen lists the view's positions to mark

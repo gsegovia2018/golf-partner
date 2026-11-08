@@ -11,6 +11,7 @@ import { newPass, markedFromMarks } from '../swing/markPass';
 import { SCHEMA } from '../swing/analyze';
 import { upgradeAnalysis } from '../swing/reanalyze';
 import { track } from '../lib/telemetry';
+import { recordTransition, recordAllows } from '../swing/lifecycle';
 
 // Local swing library (plan 7). Same shape as shotStore.js (module state, a
 // version counter for useSyncExternalStore, an AsyncStorage mirror) with no
@@ -32,6 +33,9 @@ const DEFAULT_PROFILE = {
 let SWINGS = []; // [{ id, createdAt, name, club, source, status, fps, mainFault, consequences, handedness, counts, thumb, bytes, marked }]
 let PROFILE = { ...DEFAULT_PROFILE };
 let PROFILE_LOADED = false; // true once the stored profile has been read (hydrateSwings or hydrateSwingProfile)
+// The swings an analysis is running for in this process right now. Never stored: a pending row
+// that is not in here was left (or the app was killed) and is analysed again when opened.
+const RUNNING = new Set();
 let version = 0;
 const listeners = new Set();
 
@@ -42,6 +46,13 @@ export function getSwingsVersion() { return version; }
 export function getSwings() { return SWINGS; }
 export function getSwing(id) { return SWINGS.find((s) => s.id === id) ?? null; }
 export function getSwingProfile() { return PROFILE; }
+export function isSwingRunning(id) { return RUNNING.has(id); }
+/** runAnalysis says when it starts and ends (the list's "Analysing" vs "Analysis stopped"). */
+export function setSwingRunning(id, running) {
+  if (running === RUNNING.has(id)) return;
+  if (running) RUNNING.add(id); else RUNNING.delete(id);
+  emit();
+}
 
 async function persistIndex() {
   try { await AsyncStorage.setItem(INDEX_KEY, JSON.stringify(SWINGS)); } catch { /* ignore */ }
@@ -185,7 +196,7 @@ export async function readAnalysis(id) {
   if (!row) return r.analysis; // not in the index (yet): use it, save on a later open
   try {
     if (!swingFile(id, ANALYSIS_BACKUP).exists) writeJson(id, ANALYSIS_BACKUP, stored);
-    await saveAnalysis(id, r.analysis, { status: row.status === 'pending' ? 'pending' : 'ready' });
+    await saveAnalysis(id, r.analysis, { event: 'upgrade' });
   } catch (e) {
     console.warn(`swing ${id}: upgraded analysis not saved: ${e?.message}`);
   }
@@ -247,13 +258,16 @@ export async function createSwing({ videoUri, source = 'import', createdAt = new
 /**
  * Store a finished analysis: writes analysis.json (+ pose.json / probe.json when
  * given), seeds marks.json once, and fills in the index row used by the list.
- * `status: 'pending'` keeps the row unresumable while pass 2 is still running (D26).
+ * `event` (swing/lifecycle.js) moves the row's status: 'save' (default) makes it ready,
+ * 'partial' keeps it pending (and unresumable) while pass 2 is still running (D26), 'upgrade'
+ * keeps a pending row pending.
  */
 export async function saveAnalysis(id, analysis, {
-  pose = null, probe = null, thumb = null, status = 'ready',
+  pose = null, probe = null, thumb = null, event = 'save',
 } = {}) {
   const row = getSwing(id);
   if (!row) return null;
+  const status = recordTransition(row.status, event);
   const full = { ...analysis, swingId: id, createdAt: row.createdAt };
   writeJson(id, 'analysis.json', full);
   if (pose) writeJson(id, 'pose.json', pose);
@@ -294,8 +308,10 @@ export async function saveAnalysis(id, analysis, {
 /** Mark a swing whose analysis failed (D12 error code) so the list can say so. `detail`
  *  ({ code, message, stage, at }, swing/failureReport.js) is what the error screen shows and sends. */
 export async function markSwingFailed(id, error, detail = null) {
-  const next = patchRow(id, { status: 'error', error, errorDetail: detail });
-  if (!next) return null;
+  const row = getSwing(id);
+  const event = error === 'cancelled' ? 'cancel' : 'fail';
+  if (!row || !recordAllows(row.status, event)) return row; // a ready swing stays ready
+  const next = patchRow(id, { status: recordTransition(row.status, event), error, errorDetail: detail });
   emit();
   await persistIndex();
   return next;
@@ -440,6 +456,7 @@ export function _resetForTests() {
   SWINGS = [];
   PROFILE = { ...DEFAULT_PROFILE };
   PROFILE_LOADED = false;
+  RUNNING.clear();
   version = 0;
   listeners.clear();
 }

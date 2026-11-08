@@ -24,6 +24,7 @@ jest.mock('../../store/swingStore', () => ({
   saveAnalysis: jest.fn(() => Promise.resolve()),
   markSwingFailed: jest.fn(() => Promise.resolve()),
   readMarks: jest.fn(() => Promise.resolve(null)),
+  setSwingRunning: jest.fn(),
 }));
 
 const ball = { x: TRUTH.ball.x / W, y: TRUTH.ball.y / H, r: 2.1 / W };
@@ -298,16 +299,16 @@ describe('runAnalysis', () => {
     expect(res.pass2).toBe('failed');
     expect(res.analysis.error).toBeUndefined();
     expect(store.saveAnalysis).toHaveBeenCalledTimes(2);
-    expect(store.saveAnalysis.mock.calls[0][2].status).toBe('pending');
+    expect(store.saveAnalysis.mock.calls[0][2].event).toBe('partial');
     expect(store.saveAnalysis.mock.calls[1][1]).toBe(res.analysis);
-    expect(store.saveAnalysis.mock.calls[1][2].status).toBeUndefined(); // the store's default: ready
+    expect(store.saveAnalysis.mock.calls[1][2].event).toBeUndefined(); // the store's default: save (ready)
     expect(store.markSwingFailed).not.toHaveBeenCalled();
   });
 
   test('review (D26): the swing is not ready, so not markable, until pass 2 has settled', async () => {
     frames.nativeApi.mockReturnValue(makeApi());
     await runAnalysis('s1');
-    expect(store.saveAnalysis.mock.calls.map((c) => c[2].status)).toEqual(['pending', undefined]);
+    expect(store.saveAnalysis.mock.calls.map((c) => c[2].event)).toEqual(['partial', undefined]);
   });
 
   test('review (D26): pass 2 cancelled by leaving the screen saves nothing more', async () => {
@@ -317,7 +318,7 @@ describe('runAnalysis', () => {
     const res = await runAnalysis('s1', { isCancelled: () => cancel });
     expect(res).toEqual({ cancelled: true });
     expect(store.saveAnalysis).toHaveBeenCalledTimes(1);
-    expect(store.saveAnalysis.mock.calls[0][2].status).toBe('pending');
+    expect(store.saveAnalysis.mock.calls[0][2].event).toBe('partial');
   });
 
   test('review (D26): a pass 2 that fails because it was cancelled does not make the swing ready', async () => {
@@ -378,6 +379,39 @@ describe('runAnalysis', () => {
     expect(res.error).toBe('failed');
     expect(res.detail).toMatchObject({ code: 'ERR_BUSY', stage: 'pose' });
     expect(store.markSwingFailed).not.toHaveBeenCalled(); // the row stays pending: opening it runs again
+  });
+
+  test('the swing reads as running while its analysis runs here, and not after', async () => {
+    let release;
+    const api = makeApi({ probeVideo: jest.fn(() => new Promise((r) => { release = () => r(probe); })) });
+    frames.nativeApi.mockReturnValue(api);
+    const run = runAnalysis('s1');
+    await new Promise((r) => setTimeout(r, 0));
+    expect(store.setSwingRunning).toHaveBeenCalledWith('s1', true);
+    expect(store.setSwingRunning).not.toHaveBeenCalledWith('s1', false);
+    release();
+    await run;
+    expect(store.setSwingRunning).toHaveBeenLastCalledWith('s1', false);
+  });
+
+  test('a second run of the same swing waits for the first one to wind down (no ERR_BUSY from itself)', async () => {
+    let release;
+    const order = [];
+    const api = makeApi({
+      probeVideo: jest.fn(() => { order.push('probe'); return order.length === 1 ? new Promise((r) => { release = () => r(probe); }) : Promise.resolve(probe); }),
+    });
+    frames.nativeApi.mockReturnValue(api);
+    let cancel = false;
+    const first = runAnalysis('s1', { isCancelled: () => cancel });
+    const second = runAnalysis('s1');
+    await new Promise((r) => setTimeout(r, 0));
+    expect(order).toEqual(['probe']); // the second has not started
+    cancel = true;
+    release();
+    expect(await first).toEqual({ cancelled: true });
+    expect((await second).analysis).toBeTruthy();
+    expect(order).toEqual(['probe', 'probe']);
+    expect(store.setSwingRunning).toHaveBeenLastCalledWith('s1', false);
   });
 
   test('without the native module (older binary) there is nothing to run', async () => {
