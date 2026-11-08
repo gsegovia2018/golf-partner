@@ -176,7 +176,7 @@ export default function ScorecardScreen({ navigation, route }) {
   const [loadState, setLoadState] = useState(() => (initialTournament && initialRound ? 'ready' : 'loading'));
   // Live replication status from the card engine
   // ('idle' | 'pending' | 'syncing' | 'error').
-  const syncStatus = useSyncStatus();
+  const syncStatus = useSyncStatus(official ? null : tournament?.id ?? null);
   // Round-complete celebration overlay before navigating to the summary.
   const [roundCompleteVisible, setRoundCompleteVisible] = useState(false);
   const [finishBusy, setFinishBusy] = useState(false);
