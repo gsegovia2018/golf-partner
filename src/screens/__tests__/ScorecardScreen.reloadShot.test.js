@@ -88,6 +88,7 @@ jest.mock('../../hooks/useRoundCards', () => ({
     return { state, actions: mockCardActions };
   },
   useSyncStatus: () => 'idle',
+  useGameSyncStatus: () => 'idle',
 }));
 
 // loadRound is what a draft write awaits when the cards are not loaded yet:
