@@ -106,9 +106,12 @@ function fail(code, e) {
   return err;
 }
 
-/** Runs `work(cancelled)` on the single lane; rejects with `code` (or the cancel / unsupported codes). */
-function job(code, work) {
-  const token = { cancelled: false };
+/**
+ * Runs `work(cancelled)` on the single lane; rejects with `code` (or the cancel / unsupported codes).
+ * `kind`: 'analysis' (probe, pass 1, pass 2) or 'frames' (the scrubber), what cancelAnalysis(kind) stops.
+ */
+function job(code, work, kind = 'analysis') {
+  const token = { cancelled: false, kind };
   tokens.add(token);
   const run = lane.then(async () => {
     if (token.cancelled) throw new CancelledError();
@@ -127,8 +130,12 @@ function job(code, work) {
   );
 }
 
-export function cancelAnalysis() {
-  tokens.forEach((tk) => { tk.cancelled = true; });
+/**
+ * The contract's cancel stops every job (native.js). The web also takes a scope: 'analysis' leaves
+ * the scrubber's extractions alone and 'frames' the analysis (Android ignores it and stops both).
+ */
+export function cancelAnalysis(kind) {
+  tokens.forEach((tk) => { if (!kind || tk.kind === kind) tk.cancelled = true; });
 }
 
 // --- clips -------------------------------------------------------------------------
@@ -246,7 +253,7 @@ export async function extractFrames(path, opts) {
     }
     framesIdle = setTimeout(() => { framesIdle = null; framesPath = null; }, FRAMES_IDLE_MS);
     return Object.fromEntries(Object.entries(out).filter(([, v]) => typeof v === 'string'));
-  });
+  }, 'frames');
 }
 
 export async function releaseFrames() {

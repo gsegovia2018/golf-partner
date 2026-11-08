@@ -8,10 +8,13 @@ const MAX_MESSAGE = 400;
 
 // A native/web rejection -> the D12 code the screens know, plus the detail.
 // `stage`: where runAnalysis was ('reading' | 'pose' | 'planes').
+// `kept`: whether the swing keeps it. A cancel (ERR_CANCELLED) is not a failure, and a native busy
+// with another analysis (ERR_BUSY) says nothing about this clip: neither is stored on the swing.
 export function failureOf(err, stage) {
   const code = typeof err?.code === 'string' ? err.code : null;
   return {
-    error: code === 'ERR_UNSUPPORTED_VIDEO' ? 'video' : 'failed',
+    error: code === 'ERR_UNSUPPORTED_VIDEO' ? 'video' : code === 'ERR_CANCELLED' ? 'cancelled' : 'failed',
+    kept: code !== 'ERR_CANCELLED' && code !== 'ERR_BUSY',
     detail: {
       code,
       message: String(err?.message ?? err ?? '').slice(0, MAX_MESSAGE),

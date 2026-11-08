@@ -10,7 +10,9 @@
 //   { analysis, pass2: 'done' | 'failed' }     success (pass 2 failing is not an error: the club
 //                                               checks just wait for the user's marks)
 //   { error: 'no_pose' | 'partial_pose' | 'too_long' | 'update' | 'failed' }   (D12)
-//   { cancelled: true }
+//   { cancelled: true }                         also a native ERR_CANCELLED before the first save
+// A failure is stored on the swing (markSwingFailed) only when it says something about the clip:
+// ERR_BUSY (another analysis running) returns { error: 'failed', detail } and leaves it pending.
 
 import { Paths, Directory } from './fs';
 import { analyze, CLUB_KEYS, nativeBallOf } from './analyze';
@@ -198,7 +200,8 @@ export async function runAnalysis(swingId, { onProgress = () => {}, onPartial = 
   } catch (err) {
     if (!first) {
       const f = failureOf(err, stage);
-      return fail(f.error, f.detail);
+      if (f.error === 'cancelled' || isCancelled()) return { cancelled: true };
+      return f.kept ? fail(f.error, f.detail) : { error: f.error, detail: f.detail };
     }
     try { await saveAnalysis(swingId, first); } catch { /* the row stays pending and is analysed again */ }
     return { analysis: first, pass2: 'failed' };

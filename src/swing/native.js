@@ -306,6 +306,7 @@ export async function releaseClub() {
 /**
  * Stops every analyzePose / extraction running or queued at the time of the call; their
  * promises reject with code ERR_CANCELLED. Calls made afterwards are not affected.
+ * Callers may name a scope ('analysis' | 'frames'): the web honours it, the module ignores it.
  */
 export function cancelAnalysis() {
   if (swingSupport().supported) nativeModule().cancelAnalysis();

@@ -363,6 +363,23 @@ describe('runAnalysis', () => {
     expect(res.detail).toMatchObject({ code: 'ERR_UNSUPPORTED_VIDEO', stage: 'pose' });
   });
 
+  test('a run cancelled before its first save is a cancel, not a failure: nothing is written', async () => {
+    const err = Object.assign(new Error('cancelled'), { code: 'ERR_CANCELLED' });
+    frames.nativeApi.mockReturnValue(makeApi({ analyzePose: jest.fn(async () => { throw err; }) }));
+    expect(await runAnalysis('s1')).toEqual({ cancelled: true });
+    expect(store.markSwingFailed).not.toHaveBeenCalled();
+    expect(store.saveAnalysis).not.toHaveBeenCalled();
+  });
+
+  test('a native that is busy with another analysis fails this run without marking the swing failed', async () => {
+    const err = Object.assign(new Error('an analysis is already running'), { code: 'ERR_BUSY' });
+    frames.nativeApi.mockReturnValue(makeApi({ analyzePose: jest.fn(async () => { throw err; }) }));
+    const res = await runAnalysis('s1');
+    expect(res.error).toBe('failed');
+    expect(res.detail).toMatchObject({ code: 'ERR_BUSY', stage: 'pose' });
+    expect(store.markSwingFailed).not.toHaveBeenCalled(); // the row stays pending: opening it runs again
+  });
+
   test('without the native module (older binary) there is nothing to run', async () => {
     frames.nativeApi.mockReturnValue(null);
     expect(await runAnalysis('s1')).toEqual({ error: 'update' });
