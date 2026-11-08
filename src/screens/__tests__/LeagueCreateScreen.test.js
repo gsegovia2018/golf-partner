@@ -203,4 +203,16 @@ describe('LeagueCreateScreen', () => {
     fireEvent.press(utils.getByText('Create league'));
     await waitFor(() => expect(createLeague).toHaveBeenCalledTimes(2));
   });
+
+  test('Back is ignored while the league is being created', async () => {
+    let release;
+    createLeague.mockReturnValue(new Promise((r) => { release = r; }));
+    const utils = render(wrap(<LeagueCreateScreen navigation={navigation} />));
+    await toReview(utils, { pickFriends: false });
+    fireEvent.press(utils.getByText('Create league'));
+    fireEvent.press(utils.getByLabelText('Go back'));
+    expect(utils.getByText('REVIEW & CONFIRM')).toBeTruthy();
+    release({ id: 'L1', inviteCode: 'MULL-7Q4' });
+    await utils.findByText('MULL-7Q4');
+  });
 });

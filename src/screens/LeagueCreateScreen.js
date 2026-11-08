@@ -11,6 +11,7 @@ import WizardNav from '../components/setup/WizardNav';
 import PostCreateInviteModal from '../components/PostCreateInviteModal';
 import DateField from '../components/DateField';
 import { wizardSteps, isStepValid } from './setupWizard';
+import useWizard from '../hooks/useWizard';
 import { useTheme } from '../theme/ThemeContext';
 import { onDeep, semantic } from '../theme/tokens';
 import { useAuth } from '../context/AuthContext';
@@ -78,17 +79,19 @@ export default function LeagueCreateScreen({ navigation }) {
   const [invitees, setInvitees] = useState([]); // [{ key, name, hcpText }]
   const [newName, setNewName] = useState('');
   const nextKeyRef = useRef(0);
-  const [rawStep, setStep] = useState(0);
-  const [busy, setBusy] = useState(false);
   // Set once the RPC succeeds: swaps the wizard for the done view, so a
-  // second tap on "Create" can never insert a second league.
+  // second tap on "Create" can never insert a second league. The ref holds
+  // it before the done view has rendered.
   const [created, setCreated] = useState(null);
   const [showQr, setShowQr] = useState(false);
   const [copied, setCopied] = useState(false);
-  const creatingRef = useRef(false);
+  const createdRef = useRef(false);
 
-  const step = Math.max(0, Math.min(rawStep, steps.length - 1));
-  const stepKey = steps[step];
+  // Create runs once at a time (useWizard's finishing guard); Back is
+  // ignored while it runs.
+  const wizard = useWizard({ steps, onFinish: handleCreate, onExit: () => navigation.goBack() });
+  const { step, stepKey } = wizard;
+  const busy = wizard.finishing;
 
   const cap = Number(capText.replace(',', '.'));
   const pointsTable = parsePointsTable(pointsText);
@@ -136,9 +139,7 @@ export default function LeagueCreateScreen({ navigation }) {
   }
 
   async function handleCreate() {
-    if (busy || creatingRef.current || created) return;
-    creatingRef.current = true;
-    setBusy(true);
+    if (createdRef.current) return;
     try {
       const members = [
         { userId: user?.id, handicap: parseMemberHandicap(myHcpText, effectiveCap) },
@@ -151,29 +152,17 @@ export default function LeagueCreateScreen({ navigation }) {
         name, seasonStart: startIso, seasonEnd: endIso, pointsTable, cap: effectiveCap,
         feeCents: feeCents ?? 0, participationPoints, members, format,
       }));
+      createdRef.current = true;
       if (mountedRef.current) setCreated(result);
     } catch (e) {
-      creatingRef.current = false;
       showError(leagueErrorText(e) || t('league.create.createFailed'));
-    } finally {
-      if (mountedRef.current) setBusy(false);
     }
   }
 
-  function handleBack() {
-    if (step === 0) navigation.goBack();
-    else setStep((p) => p - 1);
-  }
+  const handleBack = wizard.back;
+  const handleNext = wizard.next;
+  const goToStep = wizard.goTo;
 
-  function handleNext() {
-    if (stepKey === 'review') handleCreate();
-    else setStep((p) => Math.min(p + 1, steps.length - 1));
-  }
-
-  function goToStep(key) {
-    const idx = steps.indexOf(key);
-    if (idx >= 0) setStep(idx);
-  }
 
   const isLastStep = stepKey === 'review';
   const draftValid = isStepValid('name', {
