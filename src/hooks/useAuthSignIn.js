@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import { useState, useMemo, useEffect, useCallback } from 'react';
 import { Platform, Alert } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
 import { makeRedirectUri } from 'expo-auth-session';
@@ -25,6 +25,18 @@ const isWeb = Platform.OS === 'web';
 function showAuthError(error) {
   const message = isEmailThrottledError(error) ? translate('auth.emailThrottled') : error.message;
   Alert.alert(translate('common.error'), message);
+}
+
+// OAuth `code`s already claimed for an exchange, app-wide. A code is one-time,
+// and the guard must outlive the hook: getInitialURL keeps returning the
+// cold-start URL for the whole run, so a remounted AuthScreen (or the league
+// invite form) would otherwise try to exchange it again. The in-app browser
+// result and the deep-link listener can also both deliver the same callback.
+const _claimedOAuthCodes = new Set();
+
+// Tests only.
+export function __resetOAuthCodesForTests() {
+  _claimedOAuthCodes.clear();
 }
 
 export default function useAuthSignIn({ mode = 'signin', onSignedUp } = {}) {
@@ -66,11 +78,6 @@ export default function useAuthSignIn({ mode = 'signin', onSignedUp } = {}) {
     }
   }, []);
 
-  // Guards so the OAuth `code` is exchanged exactly once — the in-app browser
-  // result and the deep-link listener can both deliver the same callback URL.
-  const oauthBusy = useRef(false);
-  const lastOAuthCode = useRef(null);
-
   // Parse an OAuth callback URL and exchange its `code` for a session.
   // Fed from two sources: `openAuthSessionAsync`'s result (works on iOS) and
   // the deep-link listener (Android routes the `golf://` redirect to the app).
@@ -90,16 +97,11 @@ export default function useAuthSignIn({ mode = 'signin', onSignedUp } = {}) {
     }
     const { code } = params;
     if (!code) return;
-    if (oauthBusy.current || lastOAuthCode.current === code) return;
-    oauthBusy.current = true;
-    lastOAuthCode.current = code;
-    try {
-      const { error } = await supabase.auth.exchangeCodeForSession(code);
-      if (error) Alert.alert(translate('common.error'), error.message);
-      // On success `onAuthStateChange` swaps in the app.
-    } finally {
-      oauthBusy.current = false;
-    }
+    if (_claimedOAuthCodes.has(code)) return;
+    _claimedOAuthCodes.add(code);
+    const { error } = await supabase.auth.exchangeCodeForSession(code);
+    if (error) Alert.alert(translate('common.error'), error.message);
+    // On success `onAuthStateChange` swaps in the app.
   }, []);
 
   // Native OAuth callback: the provider redirects to `golf://...?code=`, which
