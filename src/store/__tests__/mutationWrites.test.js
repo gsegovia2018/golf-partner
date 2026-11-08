@@ -356,6 +356,12 @@ describe('tournament.setFinished', () => {
     await executeMutation(entry(mutation), baseTournament({ finishedAt: null }));
     expect(repo.patchTournament).toHaveBeenCalledWith(TID, { finishedAt: null });
   });
+
+  test('a reopen carries its reopenedAt to the server', async () => {
+    const mutation = { type: 'tournament.setFinished', finishedAt: null, reopenedAt: '2026-11-09T10:00:00.000Z' };
+    await executeMutation(entry(mutation), baseTournament({ finishedAt: null }));
+    expect(repo.patchTournament).toHaveBeenCalledWith(TID, { finishedAt: null, reopenedAt: '2026-11-09T10:00:00.000Z' });
+  });
 });
 
 describe('round.setStarted', () => {

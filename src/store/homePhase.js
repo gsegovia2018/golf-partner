@@ -8,7 +8,8 @@
 // }
 // `lastActivityByKey` maps `${tournamentId}:${roundId}` → ms of the last hole
 // published; a missing entry is "unknown", which isRoundLive does not demote.
-import { isTournamentFinished, isRoundComplete, roundLeaderboard } from './tournamentStore';
+import { isTournamentFinished, roundLeaderboard } from './tournamentStore';
+import { roundPhase, isFinished } from './gamePhase';
 import { roundEndedAt, parseFinishedAt, playerFinishedAt } from './finishStamp';
 import { isRoundLive } from './liveRound';
 import { getPlayingHandicap, resolvePairs, calcExtraShots, holeCountOf } from './scoring';
@@ -137,7 +138,7 @@ export function homePhase(tournaments, { userId = null, now = Date.now(), lastAc
       const created = parseFinishedAt(t.createdAt);
       const at = [created, prevEnded].filter((ms) => within(ms, now)).sort((a, b) => b - a)[0];
       if (at != null) befores.push({ tournament: t, round, roundIndex: c, next: false, at });
-    } else if (c < rounds.length - 1 && (endedAt != null || isRoundComplete(round, players))
+    } else if (c < rounds.length - 1 && isFinished(roundPhase(t, round))
       && within(endedAt, now) && holesPlayed(rounds[c + 1], players) === 0) {
       // Current round done, next one waits for NextRound (teams, then start).
       befores.push({ tournament: t, round: rounds[c + 1], roundIndex: c + 1, next: true, at: endedAt });

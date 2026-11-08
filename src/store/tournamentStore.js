@@ -8,7 +8,7 @@ import { runExclusiveForTournament } from './tournamentMutex';
 import { isOnline } from '../lib/connectivity';
 import { t } from '../i18n';
 import { teeByLabel, resolveTeeForPlayer } from './tees';
-import { everyoneFinishedAt } from './finishStamp';
+import { gamePhase, isFinished, isRoundComplete } from './gamePhase';
 import { prefetchWeatherForRounds } from './weatherStore';
 // Pure scoring & handicap math lives in ./scoring. Imported here for this
 // module's own use and re-exported below so existing call sites that do
@@ -2277,29 +2277,14 @@ export async function releaseTournamentPlayer(tournamentId, playerId) {
 }
 
 // A round is "complete" when every player has a score recorded for every
-// hole. "In progress" means at least one score entered but not all.
-export function isRoundComplete(round, players) {
-  if (!round || !round.scores || !round.holes?.length) return false;
-  if (!players?.length) return false;
-  return players.every((p) => {
-    const perPlayer = round.scores[p.id];
-    if (!perPlayer) return false;
-    return round.holes.every((h) => perPlayer[h.number] != null);
-  });
-}
+// hole (gamePhase.js). "In progress" means at least one score entered but not all.
+export { isRoundComplete };
 
-// A tournament/game is "finished" when explicitly archived (finishedAt set)
-// or when every round has every player scored on every hole. Drives whether
-// it appears on the Home list or the Finished page.
+// A tournament/game is "finished" when gamePhase says so: archived, ended by
+// its Finish stamps (a game), or every round fully scored and not reopened
+// since. Drives whether it appears on the Home list or the Finished page.
 export function isTournamentFinished(tournament) {
-  if (!tournament) return false;
-  if (tournament.finishedAt) return true;
-  // A game ends with its one round: every account player tapped Finish.
-  if (tournament.kind === 'game' && everyoneFinishedAt(tournament, tournament.rounds?.[0]) != null) return true;
-  const rounds = tournament.rounds ?? [];
-  const players = tournament.players ?? [];
-  if (rounds.length === 0 || players.length === 0) return false;
-  return rounds.every((r) => isRoundComplete(r, players));
+  return isFinished(gamePhase(tournament));
 }
 
 export function roundEnteredCount(round, players) {

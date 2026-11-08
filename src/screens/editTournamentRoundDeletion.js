@@ -1,4 +1,5 @@
-import { isRoundComplete, roundEnteredCount } from '../store/tournamentStore';
+import { roundEnteredCount } from '../store/tournamentStore';
+import { roundPhase, isFinished } from '../store/gamePhase';
 
 export function canRemoveRoundFromEditor(tournament, roundIndex) {
   const rounds = tournament?.rounds ?? [];
@@ -13,7 +14,7 @@ export function roundRemovalConfirmation({
   tournament,
 }) {
   const entered = round ? roundEnteredCount(round, players) : 0;
-  const isHistoryRound = !!tournament?.finishedAt || isRoundComplete(round, players);
+  const isHistoryRound = isFinished(roundPhase(tournament, round, { players }));
   const params = { n: roundIndex + 1, count: entered };
 
   if (isHistoryRound) {

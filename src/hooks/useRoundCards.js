@@ -5,7 +5,7 @@
 // self-echo skipping: the store already returns a reference that changes only
 // when the data changed, so React re-renders exactly when it should.
 
-import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 
 import {
   identify,
@@ -16,6 +16,8 @@ import {
 } from '../engine/store/actions';
 import { getRoundState, loadRound, subscribeRound } from '../engine/store/roundState';
 import { getSyncStatus, subscribeSyncStatus } from '../engine/store/replicator';
+import { worstSyncStatus } from '../engine/store/syncStatus';
+import { subscribeSyncStatus as subscribeSetupSyncStatus } from '../store/tournamentStore';
 
 const NOOP_UNSUBSCRIBE = () => {};
 
@@ -57,6 +59,19 @@ export function useSyncStatus(tid = null) {
   const subscribe = useCallback((cb) => subscribeSyncStatus(cb, tid), [tid]);
   const getSnapshot = useCallback(() => getSyncStatus(tid), [tid]);
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+/**
+ * The scorecard header's dot: the worse of this game's cards and the setup
+ * queue. The setup queue is one queue for every game, so a stuck setup write
+ * holds this game up too — and the sheet the dot opens shows both, so the dot
+ * must not read green while the sheet reads error.
+ */
+export function useGameSyncStatus(tid) {
+  const cards = useSyncStatus(tid);
+  const [setup, setSetup] = useState('idle');
+  useEffect(() => subscribeSetupSyncStatus(setSetup), []);
+  return worstSyncStatus(cards, setup);
 }
 
 export default useRoundCards;

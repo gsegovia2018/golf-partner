@@ -40,6 +40,14 @@ describe('tournament.setFinished mutation', () => {
     applyToTournament(t, { type: 'tournament.setFinished', finishedAt: '2026-09-06T00:50:07.516Z' });
     expect(t.finishedAt).toBe('2026-09-06T00:50:07.516Z');
   });
+
+  test('a reopen stamps reopenedAt; a finish leaves it for gamePhase to outrank', () => {
+    const t = { id: 't1', rounds: [], finishedAt: '2026-08-04T19:24:55.450Z' };
+    applyToTournament(t, { type: 'tournament.setFinished', finishedAt: null, reopenedAt: '2026-11-09T10:00:00.000Z' });
+    expect(t).toMatchObject({ finishedAt: null, reopenedAt: '2026-11-09T10:00:00.000Z' });
+    applyToTournament(t, { type: 'tournament.setFinished', finishedAt: '2026-11-09T11:00:00.000Z' });
+    expect(t.finishedAt).toBe('2026-11-09T11:00:00.000Z');
+  });
 });
 
 describe('round.setStarted mutation', () => {
