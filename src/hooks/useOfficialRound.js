@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getRoundState, submitScore } from '../store/officialStore';
+import { canScore as phaseCanScore, isClosedRoundRejection } from '../store/officialRoundPhase';
 
 // Poll interval for re-fetching round state while the scorecard is open.
 // Official rounds are multi-device: other players' marks need to surface
@@ -13,6 +14,7 @@ const POLL_MS = 20000;
  * round:
  *   {
  *     party_id,
+ *     party_locked,                              // the party is finalised
  *     my_roster_id,
  *     round,                                     // round row (course JSONB etc.)
  *     members:      [{ roster_id, seat, marks_roster_id, pair_id,
@@ -31,6 +33,7 @@ export function useOfficialRound({ token, roundId }) {
   const [scores, setScores] = useState([]);
   const [attestations, setAttestations] = useState([]);
   const [partyId, setPartyId] = useState(null);
+  const [partyLocked, setPartyLocked] = useState(false);
   const [myRosterId, setMyRosterId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -112,6 +115,7 @@ export function useOfficialRound({ token, roundId }) {
     setScores(reconcile(data.scores));
     setAttestations(Array.isArray(data.attestations) ? data.attestations : []);
     setPartyId(data.party_id ?? null);
+    setPartyLocked(data.party_locked === true);
     setMyRosterId(data.my_roster_id ?? null);
   }, []);
 
@@ -157,6 +161,42 @@ export function useOfficialRound({ token, roundId }) {
   const hasAttested = myRosterId != null
     && attestations.some((id) => id === myRosterId);
 
+  // Whether this device may write scores at all: a live round, an open party,
+  // and not yet attested (src/store/officialRoundPhase.js). Mirrored in a ref
+  // so setScore reads the latest value, not the one from its last render.
+  const canScore = phaseCanScore(round?.status, partyLocked, hasAttested);
+  const canScoreRef = useRef(canScore);
+  canScoreRef.current = canScore;
+
+  // A queued write the server refused because the round/party closed
+  // ("party locked" / "round not live", P0001) is dropped by the sync worker
+  // and logged as a sync failure. Drop its optimistic value and refetch, so
+  // the card shows what the server holds instead of the rejected number.
+  // Lazy require: tournamentStore pulls in the queue (and uuid), which a
+  // null-token caller never needs.
+  const handledFailuresRef = useRef(new Set());
+  useEffect(() => {
+    if (!token || !roundId) return undefined;
+    const { subscribeSyncFailures } = require('../store/tournamentStore');
+    return subscribeSyncFailures((all) => {
+      let reverted = false;
+      for (const list of Object.values(all ?? {})) {
+        for (const f of list ?? []) {
+          if (handledFailuresRef.current.has(f.id)) continue;
+          const m = f.mutation;
+          if (m?.type !== 'rpc.call' || m.fn !== 'submit_score') continue;
+          if (m.args?.p_round_id !== roundId || m.args?.p_token !== token) continue;
+          if (!isClosedRoundRejection(f.error)) continue;
+          handledFailuresRef.current.add(f.id);
+          if (pendingRef.current.delete(pendingKey(m.args.p_hole, m.args.p_subject, m.args.p_source))) {
+            reverted = true;
+          }
+        }
+      }
+      if (reverted && mountedRef.current) refresh();
+    });
+  }, [token, roundId, refresh]);
+
   /**
    * The roster_id of the player THIS token holder marks. Round-robin marker
    * assignment (Task 3) gives each member exactly one markee. We find it by
@@ -186,9 +226,11 @@ export function useOfficialRound({ token, roundId }) {
    * {hole, subject_roster_id, source} row or appends a new one.
    */
   const setScore = useCallback(async (subjectRosterId, hole, strokes, source) => {
+    // The round/party closed (or I attested): the server would refuse it.
+    if (!canScoreRef.current) return;
     // Track this write as pending so a poll landing before the offline queue
-    // drains re-applies it instead of reverting to stale server state.
-    // A permanently-failed queued write keeps its pending entry; acceptable for Core.
+    // drains re-applies it instead of reverting to stale server state. A write
+    // the server refuses for a closed round is reverted by the effect above.
     pendingRef.current.set(pendingKey(hole, subjectRosterId, source), strokes);
     // Optimistic local update — keep the screen responsive offline.
     setScores((prev) => {
@@ -224,6 +266,8 @@ export function useOfficialRound({ token, roundId }) {
     scores,
     round,
     partyId,
+    partyLocked,
+    canScore,
     attestations,
     hasAttested,
     myRosterId,
@@ -233,7 +277,7 @@ export function useOfficialRound({ token, roundId }) {
     refresh,
     editableSource,
   }), [
-    members, scores, round, partyId, attestations, hasAttested,
+    members, scores, round, partyId, partyLocked, canScore, attestations, hasAttested,
     myRosterId, loading, error, setScore, refresh, editableSource,
   ]);
 }

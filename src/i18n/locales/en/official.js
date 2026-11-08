@@ -114,4 +114,10 @@ export default {
   'official.setup.noRounds': "No rounds added yet.",
   'official.setup.roundN': "Round {n}",
   'official.setup.addRound': "Add Round",
+  'official.phase.partiesFrozen': "This round has started, so its parties can no longer change.",
+  'official.phase.partyLocked': "This party is already locked.",
+  'official.phase.notLive': "This round is not being played right now.",
+  'official.phase.alreadyStarted': "This round has already started.",
+  'official.phase.noParties': "Add at least one party before starting the round.",
+  'official.phase.boardLockedNote': "This round has started. Parties and markers are fixed; to change a marker after a withdrawal, use the admin screen.",
 };

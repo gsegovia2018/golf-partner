@@ -15,6 +15,7 @@ import { listRoster, saveParties, startRound, overrideMarker } from '../store/of
 import {
   autoBalanceParties, balancePartiesFromPairs, assignRoundRobinMarkers,
 } from '../store/officialScoring';
+import { canEditParties, RoundPhaseError } from '../store/officialRoundPhase';
 
 // Map listRoster rows -> objects autoBalanceParties expects (rosterId/handicap).
 function toRosterObjects(roster, ids) {
@@ -235,26 +236,37 @@ export default function PartyBoardScreen({ route, navigation }) {
     }
   }
 
+  // A round that has started is read-only here (the server refuses too).
+  // A RoundPhaseError means this screen's status was stale: say why, reload.
+  function showPersistError(e) {
+    if (e instanceof RoundPhaseError) {
+      showError(e.message);
+      load();
+    } else {
+      showError(t('partyBoard.saveFail'));
+    }
+  }
+
   async function handleSave() {
-    if (saving || starting) return;
+    if (saving || starting || !canEditParties(roundStatus)) return;
     setSaving(true);
     try {
       await persist();
       if (!mountedRef.current) return;
       if (Platform.OS === 'web') window.alert(t('partyBoard.saved.web'));
       else Alert.alert(t('partyBoard.saved.title'), t('partyBoard.saved.body'));
-    } catch {
+    } catch (e) {
       if (!mountedRef.current) return;
       // persist() is non-atomic, but a plain retry of Save is self-healing
       // because saveParties does a full delete + re-insert.
-      showError(t('partyBoard.saveFail'));
+      showPersistError(e);
     } finally {
       if (mountedRef.current) setSaving(false);
     }
   }
 
   async function handleStart() {
-    if (saving || starting) return;
+    if (saving || starting || !canEditParties(roundStatus)) return;
 
     // Pre-flight checks: starting a round locks the parties and cannot be
     // undone from this screen. Withdrawn players may stay unassigned.
@@ -267,6 +279,10 @@ export default function PartyBoardScreen({ route, navigation }) {
       showError(t('partyBoard.err.empty'));
       return;
     }
+    if (parties.length === 0) {
+      showError(t('official.phase.noParties'));
+      return;
+    }
 
     setStarting(true);
     try {
@@ -274,17 +290,20 @@ export default function PartyBoardScreen({ route, navigation }) {
       await startRound(roundId);
       if (!mountedRef.current) return;
       navigation.navigate('OfficialAdmin', { tournamentId });
-    } catch {
+    } catch (e) {
       if (!mountedRef.current) return;
       // persist() is non-atomic, but a plain retry of Save is self-healing
       // because saveParties does a full delete + re-insert.
-      showError(t('partyBoard.saveFail'));
+      showPersistError(e);
     } finally {
       if (mountedRef.current) setStarting(false);
     }
   }
 
   const busy = saving || starting;
+  // Every edit affordance is off while busy or once the round has started.
+  const frozen = !canEditParties(roundStatus);
+  const noEdit = busy || frozen;
 
   // Compute the displayed marker for a player in a given party.
   function markerInfo(partyIds, rosterId, seatIdx) {
@@ -328,6 +347,7 @@ export default function PartyBoardScreen({ route, navigation }) {
             {t('partyBoard.subtitle', { format: t(`misc.partyBoard.format.${roundFormat}`), count: roster.length })}
             {roundStatus !== 'setup' ? `  •  ${t(`misc.partyBoard.status.${roundStatus}`)}` : ''}
           </Text>
+          {frozen && <Text style={s.hint}>{t('official.phase.boardLockedNote')}</Text>}
 
           {/* Pairing method */}
           <Text style={s.sectionTitle}>{t('partyBoard.pairing')}</Text>
@@ -346,7 +366,7 @@ export default function PartyBoardScreen({ route, navigation }) {
                   m.key === 'reroll' && s.methodBtnDashed,
                 ]}
                 onPress={() => handleMethod(m.key)}
-                disabled={busy}
+                disabled={noEdit}
               >
                 <Text style={[s.methodBtnText, method === m.key && s.methodBtnTextActive]}>
                   {m.label}
@@ -379,7 +399,7 @@ export default function PartyBoardScreen({ route, navigation }) {
                   <TouchableOpacity
                     style={s.miniBtn}
                     onPress={() => setOpenMoveMenu(openMoveMenu === r.id ? null : r.id)}
-                    disabled={busy}
+                    disabled={noEdit}
                   >
                     <Feather name="corner-up-right" size={14} color={theme.accent.primary} />
                     <Text style={s.miniBtnText}>{t('partyBoard.move')}</Text>
@@ -451,7 +471,7 @@ export default function PartyBoardScreen({ route, navigation }) {
                             setOpenMarkerMenu(openMarkerMenu === rid ? null : rid);
                             setOpenMoveMenu(null);
                           }}
-                          disabled={busy}
+                          disabled={noEdit}
                         >
                           <Feather name="edit-2" size={14} color={theme.accent.primary} />
                           <Text style={s.miniBtnText}>{t('partyBoard.marker')}</Text>
@@ -462,7 +482,7 @@ export default function PartyBoardScreen({ route, navigation }) {
                             setOpenMoveMenu(openMoveMenu === rid ? null : rid);
                             setOpenMarkerMenu(null);
                           }}
-                          disabled={busy}
+                          disabled={noEdit}
                         >
                           <Feather name="corner-up-right" size={14} color={theme.accent.primary} />
                           <Text style={s.miniBtnText}>{t('partyBoard.move')}</Text>
@@ -532,25 +552,25 @@ export default function PartyBoardScreen({ route, navigation }) {
             </View>
           ))}
 
-          <TouchableOpacity style={s.addPartyBtn} onPress={handleAddParty} disabled={busy}>
+          <TouchableOpacity style={s.addPartyBtn} onPress={handleAddParty} disabled={noEdit}>
             <Feather name="plus-circle" size={16} color={theme.accent.primary} style={{ marginRight: 8 }} />
             <Text style={s.addPartyBtnText}>{t('partyBoard.addParty')}</Text>
           </TouchableOpacity>
 
           {/* Save / Start */}
           <TouchableOpacity
-            style={[s.secondaryBtn, { marginTop: 24 }, busy && s.btnDisabled]}
+            style={[s.secondaryBtn, { marginTop: 24 }, noEdit && s.btnDisabled]}
             onPress={handleSave}
-            disabled={busy}
+            disabled={noEdit}
           >
             {saving
               ? <ActivityIndicator size="small" color={theme.accent.primary} />
               : <Text style={s.secondaryBtnText}>{t('common.save')}</Text>}
           </TouchableOpacity>
           <TouchableOpacity
-            style={[s.primaryBtn, busy && s.btnDisabled]}
+            style={[s.primaryBtn, noEdit && s.btnDisabled]}
             onPress={handleStart}
-            disabled={busy}
+            disabled={noEdit}
           >
             {starting
               ? <ActivityIndicator size="small" color={theme.text.inverse} />

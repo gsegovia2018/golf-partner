@@ -114,4 +114,10 @@ export default {
   'official.setup.noRounds': "Aún no hay vueltas.",
   'official.setup.roundN': "Vuelta {n}",
   'official.setup.addRound': "Añadir vuelta",
+  'official.phase.partiesFrozen': "Esta vuelta ya ha empezado, así que sus grupos no se pueden cambiar.",
+  'official.phase.partyLocked': "Este grupo ya está cerrado.",
+  'official.phase.notLive': "Esta vuelta no se está jugando ahora.",
+  'official.phase.alreadyStarted': "Esta vuelta ya ha empezado.",
+  'official.phase.noParties': "Añade al menos un grupo antes de empezar la vuelta.",
+  'official.phase.boardLockedNote': "Esta vuelta ya ha empezado. Los grupos y los marcadores están fijados; para cambiar un marcador tras una retirada, usa la pantalla de administración.",
 };
