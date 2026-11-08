@@ -10,14 +10,14 @@ import LeagueHero from '../components/league/LeagueHero';
 import { useTheme } from '../theme/ThemeContext';
 import { useT, formatNumber, formatDate } from '../i18n';
 import { loadProfile } from '../store/profileStore';
-import { getLeagueByCode, getLeagueInvitee, joinLeague } from '../store/leagueStore';
+import { getLeagueByCode, getLeagueInvitee } from '../store/leagueStore';
 import { defaultMemberHandicap, parseMemberHandicap } from '../store/leagueDraft';
 import { formatEuros, currentMonthKey } from '../store/leagueView';
 import { isMedalFormat } from '../store/leagueStandings';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../lib/supabase';
-import { attachEmailToGuest, isEmailTakenError } from '../lib/guestAccount';
 import { consumeJustJoined, requestLoginTab } from '../lib/leagueJoinHandoff';
+import useLeagueJoin from '../hooks/useLeagueJoin';
 import GuestIdentityFields, { guestIdentityErrors } from '../components/league/GuestIdentityFields';
 import InitialsAvatar from '../components/league/InitialsAvatar';
 import { leagueErrorText } from '../lib/leagueErrorText';
@@ -47,10 +47,12 @@ export default function JoinLeagueScreen({ navigation, route }) {
   const [league, setLeague] = useState(null);
   const [profileHcp, setProfileHcp] = useState(null);
   const [state, setState] = useState('loading'); // loading | ready | notfound | error
+  const [attempt, setAttempt] = useState(0); // bumped by Try again
   const [errorText, setErrorText] = useState('');
   const [proposing, setProposing] = useState(false);
   const [hcpText, setHcpText] = useState('');
-  const [busy, setBusy] = useState(false);
+  // One join at a time (ref-guarded), held once joined.
+  const { join, busy, isJoining } = useLeagueJoin(code);
   const [joinError, setJoinError] = useState('');
   const [emailTaken, setEmailTaken] = useState(false);
   const [guestName, setGuestName] = useState('');
@@ -60,7 +62,6 @@ export default function JoinLeagueScreen({ navigation, route }) {
   const [spot, setSpot] = useState(null); // the reserved spot claimed, null = none of these
   const [spotBusyId, setSpotBusyId] = useState(null);
   const defaultHcpRef = useRef('');
-  const joiningRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -93,7 +94,12 @@ export default function JoinLeagueScreen({ navigation, route }) {
       }
     })();
     return () => { cancelled = true; };
-  }, [code, navigation]);
+  }, [code, navigation, attempt]);
+
+  function retryLoad() {
+    setState('loading');
+    setAttempt((n) => n + 1);
+  }
 
   // Logging in from a guest session signs the guest out, and whatever they
   // did as a guest stays with that session, so ask first.
@@ -110,7 +116,7 @@ export default function JoinLeagueScreen({ navigation, route }) {
   // Claim one of the admin's reserved spots (or back to none): its handicap
   // replaces the field, and a guest's name is prefilled from it.
   async function chooseSpot(invitee) {
-    if (spotBusyId || joiningRef.current) return;
+    if (spotBusyId || isJoining()) return;
     if (!invitee) {
       setSpot(null);
       setHcpText(defaultHcpRef.current);
@@ -142,41 +148,35 @@ export default function JoinLeagueScreen({ navigation, route }) {
   const { nameError, emailError } = guestIdentityErrors({ name: guestName, email: guestEmail });
 
   async function handleJoin() {
-    if (joiningRef.current || !league) return;
+    if (isJoining() || !league) return;
     setSubmitted(true);
     if (isGuest && (nameError || emailError)) return;
-    joiningRef.current = true;
-    setBusy(true);
-    setJoinError('');
-    setEmailTaken(false);
-    try {
-      const proposed = parseMemberHandicap(hcpText, league.handicapCap);
-      if (isGuest && guestEmail.trim().toLowerCase() !== pendingEmail.toLowerCase()) {
-        try {
-          await attachEmailToGuest({ email: guestEmail, name: guestName });
-        } catch (e) {
-          if (!isEmailTakenError(e)) throw e;
-          joiningRef.current = false;
-          setEmailTaken(true);
-          return;
-        }
-      }
-      // Extra args only when they apply, so a plain join keeps its plain call.
-      const extra = spot ? [isGuest ? guestName.trim() : null, spot.id] : (isGuest ? [guestName.trim()] : []);
-      const { leagueId } = await joinLeague(code, proposed, ...extra);
-      navigation.replace('LeagueBoard', { leagueId });
-    } catch (e) {
-      joiningRef.current = false;
-      setJoinError(leagueErrorText(e) || t('league.join.joinFailed'));
-      // Someone else took the spot meanwhile: drop it from the list.
-      if (spot && /^Someone already joined as/.test(e?.message ?? '')) {
-        const gone = spot.id;
-        setLeague((l) => ({ ...l, invitees: l.invitees.filter((i) => i.id !== gone) }));
-        setSpot(null);
-        setHcpText(defaultHcpRef.current);
-      }
-    } finally {
-      if (mountedRef.current) setBusy(false);
+    // Extra args only when they apply, so a plain join keeps its plain call.
+    const extra = spot ? [isGuest ? guestName.trim() : null, spot.id] : (isGuest ? [guestName.trim()] : []);
+    const res = await join({
+      onStart: () => { setJoinError(''); setEmailTaken(false); },
+      email: isGuest && guestEmail.trim().toLowerCase() !== pendingEmail.toLowerCase() ? guestEmail : null,
+      name: guestName,
+      handicap: parseMemberHandicap(hcpText, league.handicapCap),
+      extra,
+    });
+    if (res.status === 'joined') {
+      navigation.replace('LeagueBoard', { leagueId: res.leagueId });
+      return;
+    }
+    if (!mountedRef.current) return;
+    if (res.status === 'emailTaken') {
+      setEmailTaken(true);
+      return;
+    }
+    if (res.status !== 'failed') return;
+    setJoinError(res.text || t('league.join.joinFailed'));
+    // Someone else took the spot meanwhile: drop it from the list.
+    if (spot && res.takenSpot != null) {
+      const gone = spot.id;
+      setLeague((l) => ({ ...l, invitees: l.invitees.filter((i) => i.id !== gone) }));
+      setSpot(null);
+      setHcpText(defaultHcpRef.current);
     }
   }
 
@@ -198,9 +198,15 @@ export default function JoinLeagueScreen({ navigation, route }) {
           <Text style={s.emptyText}>
             {notFound ? t('league.join.checkCode') : (errorText || t('league.join.loadFailed'))}
           </Text>
+          {!notFound && (
+            <TouchableOpacity style={[s.secondaryBtn, { marginBottom: 10 }]} onPress={retryLoad} activeOpacity={0.8}>
+              <Text style={s.secondaryText}>{t('common.retry')}</Text>
+            </TouchableOpacity>
+          )}
           <TouchableOpacity style={s.secondaryBtn} onPress={() => navigation.goBack()} activeOpacity={0.8}>
             <Text style={s.secondaryText}>{t('league.join.goBack')}</Text>
           </TouchableOpacity>
+
         </View>
       </ScreenContainer>
     );

@@ -173,6 +173,31 @@ describe('JoinLeagueLinkScreen', () => {
     await waitFor(() => expect(handoff.isLeagueJoinHeld()).toBe(false));
   });
 
+  test('a double tap on Join signs in once and joins once', async () => {
+    let finishGuest;
+    signInAnonymously.mockReturnValueOnce(new Promise((r) => { finishGuest = r; }));
+    const utils = renderScreen();
+    await waitFor(() => utils.getByText('Join El Club del Mulligan'));
+    await fillForm(utils);
+    fireEvent.press(utils.getByText('Join El Club del Mulligan'));
+    fireEvent.press(utils.getByText('Join El Club del Mulligan'));
+    finishGuest({});
+    await waitFor(() => expect(store.joinLeague).toHaveBeenCalledTimes(1));
+    expect(signInAnonymously).toHaveBeenCalledTimes(1);
+  });
+
+  test('leaving the screen after a failed join lets go of the hold', async () => {
+    store.joinLeague.mockRejectedValueOnce(new Error('You need a connection to do this.'));
+    const utils = renderScreen();
+    await waitFor(() => utils.getByText('Join El Club del Mulligan'));
+    await fillForm(utils);
+    fireEvent.press(utils.getByText('Join El Club del Mulligan'));
+    await waitFor(() => utils.getByText('You need a connection to do this.'));
+    expect(handoff.isLeagueJoinHeld()).toBe(true);
+    utils.unmount();
+    expect(handoff.isLeagueJoinHeld()).toBe(false);
+  });
+
   test('opens on the account tab after "Log in instead" from the signed-in screen', async () => {
     handoff.requestLoginTab();
     const utils = renderScreen();
