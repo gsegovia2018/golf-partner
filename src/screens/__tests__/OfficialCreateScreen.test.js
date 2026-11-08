@@ -118,4 +118,23 @@ describe('OfficialCreateScreen duplicate-create guard (Task 3.1)', () => {
     expect(createOfficialTournament).toHaveBeenCalledTimes(1);
     expect(createRound).not.toHaveBeenCalled();
   });
+
+  test('a double tap on Create inserts one tournament, and Back is ignored meanwhile', async () => {
+    const { createOfficialTournament } = require('../../store/officialAdmin');
+    let release;
+    createOfficialTournament.mockReturnValue(new Promise((r) => { release = r; }));
+    const { getByText, getByPlaceholderText, getByLabelText } = render(
+      wrap(<OfficialCreateScreen navigation={navigation} />)
+    );
+    await goToReview(getByText, getByPlaceholderText);
+
+    fireEvent.press(getByText('Create Tournament'));
+    fireEvent.press(getByText('Create Tournament'));
+    fireEvent.press(getByLabelText('Go back'));
+    expect(getByText('REVIEW & CONFIRM')).toBeTruthy();
+    release('tid-9');
+
+    await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith('OfficialSetup', { tournamentId: 'tid-9' }));
+    expect(createOfficialTournament).toHaveBeenCalledTimes(1);
+  });
 });
