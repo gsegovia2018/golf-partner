@@ -3,6 +3,7 @@ import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
 import { recordTrailFixes } from '../store/gpsTrailStore';
 import { feedShotDetection } from '../store/shotProposalStore';
+import { SERVICE, SERVICE_EVENT, serviceTransition } from '../store/trackingSession';
 
 // Keeps GPS alive while a live round's scorecard is open, screen off or not.
 //
@@ -60,6 +61,11 @@ if (isRoundTrackingSupported()) {
 }
 
 let desired = null; // { title, body } the caller wants on screen; null = stop
+// The service's run state (store/trackingSession SERVICE). `failed` (a start
+// refused, or a service found killed) is what the next text or the next
+// return to the foreground retries.
+let phase = SERVICE.STOPPED;
+const move = (event) => { phase = serviceTransition(phase, event); };
 let posted = null; // text the running service was last given
 let postedAt = 0;
 let timer = null;
@@ -92,6 +98,7 @@ async function post(text) {
   if (desired === text) {
     posted = text;
     postedAt = Date.now();
+    move(SERVICE_EVENT.STARTED);
   }
 }
 
@@ -107,27 +114,55 @@ function flush() {
   }
   enqueue(async () => {
     if (desired !== text) return; // superseded while queued
+    move(SERVICE_EVENT.START);
     try {
       await post(text);
     } catch {
       // Not foregrounded yet, or permission still pending: the next text
       // change or the next return to the foreground retries. The foreground
       // watch keeps the header alive meanwhile.
+      if (desired === text) move(SERVICE_EVENT.FAILED);
     }
   });
 }
 
-// Starting is only allowed while the app is visible. If the first attempt
-// raced a screen lock, retry once the app is back.
+// Asks the OS whether the service believed running still is: Android may
+// kill it while the app is away, and `posted` would then dedupe every later
+// text against a service that is gone.
+function checkAlive() {
+  enqueue(async () => {
+    if (!desired || phase !== SERVICE.RUNNING) return;
+    let alive = true;
+    try {
+      alive = await Location.hasStartedLocationUpdatesAsync(ROUND_LOCATION_TASK);
+    } catch { /* cannot tell: leave it be */ }
+    if (alive || !desired || phase !== SERVICE.RUNNING) return;
+    move(SERVICE_EVENT.LOST);
+    posted = null;
+    postedAt = 0;
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    flush();
+  });
+}
+
+// Starting is only allowed while the app is visible. On every return to the
+// foreground: retry a start that failed (it raced a screen lock), and check
+// that a running service was not killed meanwhile.
 function ensureWakeRetry() {
   if (wakeSub) return;
   wakeSub = AppState.addEventListener('change', (state) => {
-    if (state === 'active' && desired && !posted && !timer) flush();
+    if (state !== 'active' || !desired) return;
+    if (phase === SERVICE.FAILED && !timer) flush();
+    else if (phase === SERVICE.RUNNING) checkAlive();
   });
 }
 
 function stop() {
   desired = null;
+  move(SERVICE_EVENT.STOP);
   if (timer) {
     clearTimeout(timer);
     timer = null;
@@ -164,6 +199,7 @@ export function setRoundTracking(text) {
 
 export function __resetRoundTrackingForTests() {
   desired = null;
+  phase = SERVICE.STOPPED;
   posted = null;
   postedAt = 0;
   if (timer) clearTimeout(timer);
