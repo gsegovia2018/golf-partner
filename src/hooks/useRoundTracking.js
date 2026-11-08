@@ -7,6 +7,7 @@ import { useAppSettings } from './useAppSettings';
 import { formatDistance, unitSuffix } from '../lib/units';
 import { t, useT, getLanguage, formatNumber } from '../i18n';
 import { captureMessage } from '../lib/errorReporting';
+import { acquireTracking, releaseTracking, mayDriveTracking } from '../store/trackingSession';
 
 // Drives the round tracker's persistent notification from the scorecard's
 // state: what the header shows, in one title and one body line, so the
@@ -54,13 +55,29 @@ let lastUnmount = null; // { at, round } of the last live scorecard to unmount
 
 // `why` ({ viewOnly, finished, hasMap, permissionGranted, fixState }) are the
 // inputs `active` is made of, reported when tracking stops on its own.
+//
+// Returns the scorecard's tracking session (a ref holding its token, see
+// store/trackingSession): pass it to useWatchBridge so the watch mirror
+// follows the same owner.
 export function useRoundTracking({ active, courseName, holeNumber, distances, source, units, trail, why }) {
+  // This scorecard's claim on round tracking. Acquired first (effects run in
+  // order), so every effect below already sees it. A newer scorecard that
+  // mounts before this one unmounts takes the session over, and from then on
+  // nothing here may start, update or stop anything.
+  const session = useRef(null);
+  useEffect(() => {
+    const token = acquireTracking();
+    session.current = token;
+    return () => { releaseTracking(token); };
+  }, []);
+  const drives = () => mayDriveTracking(session.current);
   const last = useRef(null); // { holeNumber, source, center, lang } of the last update sent
   const settings = useAppSettings();
   useT(); // re-render (and re-send the text) when the language changes
   const lang = getLanguage();
 
   useEffect(() => {
+    if (!drives()) return;
     if (!active) {
       last.current = null;
       setRoundTracking(null);
@@ -84,7 +101,7 @@ export function useRoundTracking({ active, courseName, holeNumber, distances, so
   useEffect(() => { setDetectionHole(holeNumber); }, [holeNumber]);
 
   // Leaving the scorecard ends tracking whatever `active` last said.
-  useEffect(() => () => setRoundTracking(null), []);
+  useEffect(() => () => { if (drives()) setRoundTracking(null); }, []);
 
   // Diagnostics. On 2026-10-30 tracking (GPS, trail and shot listening) stopped
   // twice mid-round with the app on screen, cause unknown: report which input
@@ -121,11 +138,11 @@ export function useRoundTracking({ active, courseName, holeNumber, distances, so
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [trailKey]);
   useEffect(() => {
-    if (!trailKey) return undefined;
+    if (!trailKey || !drives()) return undefined;
     const [userId, tournamentId, roundId, roundIndex] = JSON.parse(trailKey);
     setActiveTrailRound({ userId, tournamentId, roundId, roundIndex });
     return () => {
-      setActiveTrailRound(null).then(() => flushTrails());
+      if (drives()) setActiveTrailRound(null).then(() => flushTrails());
     };
   }, [trailKey]);
 
@@ -134,10 +151,10 @@ export function useRoundTracking({ active, courseName, holeNumber, distances, so
   // `listenForShots` setting is on. No-op without the native module.
   const listenKey = trailKey && settings.recordGpsTrail === true && settings.listenForShots === true ? trailKey : null;
   useEffect(() => {
-    if (!listenKey) return undefined;
+    if (!listenKey || !drives()) return undefined;
     const [, , roundId, roundIndex] = JSON.parse(listenKey);
     setShotListening(proposalRoundKey(roundId, roundIndex), t('shots.sense.notification'));
-    return () => setShotListening(null);
+    return () => { if (drives()) setShotListening(null); };
   }, [listenKey]);
 
   // The round loads after the screen mounts, so check once its id is known.
@@ -152,4 +169,6 @@ export function useRoundTracking({ active, courseName, holeNumber, distances, so
   useEffect(() => () => {
     if (wasActive.current) lastUnmount = { at: Date.now(), round: roundRef.current };
   }, []);
+
+  return session;
 }
