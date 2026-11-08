@@ -76,6 +76,14 @@ export default function ProfileScreen({ navigation, route }) {
   const [targetHandicap, setTargetHandicap] = useState('');
   const [avatarUrl, setAvatarUrl] = useState(null);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  // save() reads the avatar when it writes, not when it was tapped: an
+  // upload that finishes meanwhile has already persisted the new photo.
+  const avatarUrlRef = useRef(null);
+  avatarUrlRef.current = avatarUrl;
+  // Re-entry guards: a second tap can land before `saving` /
+  // `uploadingAvatar` re-render.
+  const savingRef = useRef(false);
+  const uploadingAvatarRef = useRef(false);
   const [gender, setGender] = useState(null);
   const [dirty, setDirty] = useState(false);
   const hasLoadedOnceRef = useRef(false);
@@ -142,6 +150,7 @@ export default function ProfileScreen({ navigation, route }) {
   }, [navigation, dirty]);
 
   async function save() {
+    if (savingRef.current || uploadingAvatarRef.current) return;
     // Username: 3-20 chars, lowercase letters/digits/underscore only. Keeps
     // it safe to drop into URLs and @-mentions later.
     const trimmedUsername = username.trim().toLowerCase();
@@ -184,6 +193,7 @@ export default function ProfileScreen({ navigation, route }) {
       return;
     }
 
+    savingRef.current = true;
     setSaving(true);
     try {
       // Friendly pre-check when the username actually changed. The unique
@@ -200,7 +210,7 @@ export default function ProfileScreen({ navigation, route }) {
         displayName,
         handicap: normalizedHandicap,
         targetHandicap: normalizedTargetHandicap,
-        avatarUrl,
+        avatarUrl: avatarUrlRef.current,
         gender,
       });
       // Saved: the form now matches the server, so the reload may fill it.
@@ -216,6 +226,7 @@ export default function ProfileScreen({ navigation, route }) {
         Alert.alert(translate('common.error'), msg);
       }
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }
@@ -235,6 +246,7 @@ export default function ProfileScreen({ navigation, route }) {
       quality: 1,
     });
     if (result.canceled) return;
+    uploadingAvatarRef.current = true;
     setUploadingAvatar(true);
     try {
       // Compress before upload: avatars render at ~84px, so a 512px JPEG at
@@ -253,10 +265,12 @@ export default function ProfileScreen({ navigation, route }) {
       // see the new photo on their next reload, without waiting for the
       // user to tap Save.
       await upsertProfile({ avatarUrl: publicUrl });
+      avatarUrlRef.current = publicUrl;
       setAvatarUrl(publicUrl);
     } catch (err) {
       Alert.alert(translate('common.error'), err.message ?? translate('profile.avatarFailed'));
     } finally {
+      uploadingAvatarRef.current = false;
       setUploadingAvatar(false);
     }
   }
@@ -293,7 +307,7 @@ export default function ProfileScreen({ navigation, route }) {
     <TouchableOpacity
       accessibilityLabel={t('profile.saveLabel')}
       onPress={save}
-      disabled={saving}
+      disabled={saving || uploadingAvatar}
       style={s.headerSaveBtn}
       activeOpacity={0.7}
     >
