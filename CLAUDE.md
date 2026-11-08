@@ -293,6 +293,29 @@ at prebuild and adds `include ':wear'`; the phone build never compiles it.
   `coachWeeklyPlan.js` + `coachWeek.js` build the weekly plan from the practice-minutes setting;
   `coachFocus.js` v2 verdicts re-read the leak's metric from the `coachMetrics.js` registry.
   UI: `components/mystats/DiagnosisCard`, `WeeklyPlanCard`, `FocusCard`. Copy in `i18n/locales/*/coach.js`.
+- State machines (2026-11-08). A lifecycle is a small PURE module: its states as frozen
+  constants, an ASCII list of states and allowed moves in the header, and
+  `transition(state, event)` (a rejected event returns the same state) or a derivation
+  `xPhase(inputs)`, tested move by move. Screens and hooks read it; writers go through it.
+  Re-entry guards are refs, never state from the last render. No machine library.
+  Before adding a flag, look for the machine it belongs to:
+  - Game / round finished: `store/gamePhase.js` (`isTournamentFinished`, `roundEndedAt`
+    wrap it; `reopenedAt` stops "all holes scored" from finishing a reopened game).
+  - Scorecard finish: `screens/scorecardFinish.js` driven by `hooks/useScorecardFinish.js`.
+  - Card sync status: `engine/store/syncStatus.js` (per game via `useSyncStatus(tid)`;
+    the header dot is `useGameSyncStatus`, which adds the setup queue).
+  - Official round/party: `store/officialRoundPhase.js`, enforced in SQL by
+    `20261108100000_official_round_lifecycle.sql` (setup → live → locked, parties frozen once live).
+  - League card / membership: `store/leagueCardPhase.js`, `store/leagueMembership.js`.
+  - Round tracking owner (GPS service, trail, shot listening, watch): `store/trackingSession.js`
+    (acquire → token; release(token) is a no-op unless it still owns). GPS: `store/gpsPhase.js`.
+  - Swing record / run / list row: `swing/lifecycle.js`. Capture: `swing/capture.js`.
+  - Media upload queue: `store/mediaQueueLifecycle.js`. Auth session: `context/authSession.js`;
+    every sign-out goes through `lib/signOut.js` (drops this device's push token first).
+  - Next round reveal `screens/nextRoundPhase.js`, league validate `screens/leagueValidatePhase.js`,
+    Home `store/homePhase.js`, setup wizard `screens/setupWizard.js`.
+  - Shared UI hooks: `useAsyncAction` (ref-guarded busy/error), `useAutosave` (serial saves,
+    latest wins, `components/SaveStatusPill`), `useWizard`, `useLeagueJoin`; confirms via `useConfirm`.
 - Plans and design specs are tracked under `docs/superpowers/`.
 - i18n (Spanish/English): pure-JS layer in `src/i18n/`, never a native module
   (OTA). User-facing strings go through `useT()`/`t()` and the catalogues in
