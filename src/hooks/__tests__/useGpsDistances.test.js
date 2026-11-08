@@ -248,3 +248,18 @@ describe('fix quality gate', () => {
     expect(out().p).toEqual([38.5, -0.15]);
   });
 });
+
+// Turning GPS off and on again used to bring the fix from before back as
+// 'ok' until the new watch delivered — the player could have walked a hole.
+test('a fix from before GPS was turned off does not come back with it', async () => {
+  Location.getCurrentPositionAsync.mockResolvedValueOnce({ coords: { latitude: 38.5, longitude: -0.15, accuracy: 6 } });
+  render(<Probe />);
+  await waitFor(() => {
+    expect(JSON.parse(screen.getByTestId('out').props.children).f).toBe('ok');
+  });
+  await act(async () => { await updateAppSettings({ gpsEnabled: false }); });
+  await act(async () => { await updateAppSettings({ gpsEnabled: true }); });
+  await waitFor(() => {
+    expect(JSON.parse(screen.getByTestId('out').props.children)).toMatchObject({ f: 'acquiring', p: null });
+  });
+});
