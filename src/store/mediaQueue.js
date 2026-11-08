@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { newQueueEntry } from './mediaQueueLifecycle';
 
 const KEY = '@golf_media_queue';
 
@@ -42,14 +43,13 @@ export async function listQueueForRound(tournamentId, roundId) {
 
 export async function enqueueMedia(entry) {
   const items = await read();
-  const next = [...items, {
-    ...entry,
-    status: 'pending',
-    attempts: 0,
-    lastError: null,
-    enqueuedAt: new Date().toISOString(),
-  }];
+  const next = [...items, newQueueEntry(entry, new Date().toISOString())];
   await write(next);
+}
+
+// The entry as it is now, or null once it left the queue (uploaded or deleted).
+export async function getQueueEntry(id) {
+  return (await read()).find((e) => e.id === id) ?? null;
 }
 
 export async function updateQueueEntry(id, patch) {

@@ -1,6 +1,6 @@
 import React from 'react';
 import { Alert } from 'react-native';
-import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ThemeProvider } from '../../theme/ThemeContext';
@@ -198,5 +198,70 @@ describe('ProfileScreen gender', () => {
     });
 
     alertSpy.mockRestore();
+  });
+});
+
+// A Save racing the avatar upload used to send the old avatarUrl and overwrite
+// the photo the upload had just persisted.
+describe('ProfileScreen save vs avatar upload', () => {
+  const ImagePicker = require('expo-image-picker');
+  const ImageManipulator = require('expo-image-manipulator');
+  const { uploadAvatar, isUsernameAvailable } = require('../../store/profileStore');
+  const PROFILE = {
+    email: 'marcos@example.com', username: 'marcos', displayName: 'Marcos',
+    handicap: 12.5, targetHandicap: 8.5, avatarUrl: 'https://example.com/old.jpg', gender: 'male',
+  };
+  const fullSaves = () => upsertProfile.mock.calls.filter(([p]) => 'displayName' in p);
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    loadProfile.mockResolvedValue(PROFILE);
+    ImagePicker.requestMediaLibraryPermissionsAsync.mockResolvedValue({ granted: true });
+    ImagePicker.launchImageLibraryAsync.mockResolvedValue({ canceled: false, assets: [{ uri: 'file://new.jpg' }] });
+    ImageManipulator.manipulateAsync.mockResolvedValue({ uri: 'file://small.jpg' });
+  });
+
+  test('Save does nothing while the avatar is uploading', async () => {
+    let finishUpload;
+    uploadAvatar.mockImplementationOnce(() => new Promise((r) => { finishUpload = r; }));
+    const { findByDisplayValue, getByLabelText } = renderScreen({ params: { presentation: 'tab' } });
+    fireEvent.changeText(await findByDisplayValue('12.5'), '13');
+
+    fireEvent.press(getByLabelText('Change profile photo'));
+    await waitFor(() => expect(uploadAvatar).toHaveBeenCalled());
+    fireEvent.press(getByLabelText('Save profile'));
+    await new Promise((r) => setImmediate(r));
+    expect(fullSaves()).toHaveLength(0);
+
+    finishUpload('https://example.com/new.jpg');
+    await waitFor(() => expect(upsertProfile).toHaveBeenCalledWith({ avatarUrl: 'https://example.com/new.jpg' }));
+  });
+
+  test('a save in flight writes the avatar that finished uploading meanwhile', async () => {
+    let answer;
+    isUsernameAvailable.mockImplementationOnce(() => new Promise((r) => { answer = r; }));
+    const { findByDisplayValue, getByLabelText } = renderScreen({ params: { presentation: 'tab' } });
+    fireEvent.changeText(await findByDisplayValue('marcos'), 'marcos2');
+
+    fireEvent.press(getByLabelText('Save profile'));
+    await waitFor(() => expect(isUsernameAvailable).toHaveBeenCalled());
+    fireEvent.press(getByLabelText('Change profile photo'));
+    await waitFor(() => expect(upsertProfile).toHaveBeenCalledWith({ avatarUrl: 'https://example.com/avatar.jpg' }));
+
+    answer(true);
+    await waitFor(() => expect(fullSaves()).toHaveLength(1));
+    expect(fullSaves()[0][0].avatarUrl).toBe('https://example.com/avatar.jpg');
+  });
+
+  test('a double tap on Save saves once', async () => {
+    const { findByDisplayValue, getByLabelText } = renderScreen({ params: { presentation: 'tab' } });
+    fireEvent.changeText(await findByDisplayValue('12.5'), '13');
+
+    // Both taps land before a re-render can disable the button.
+    const save = getByLabelText('Save profile');
+    act(() => { fireEvent.press(save); fireEvent.press(save); });
+    await waitFor(() => expect(fullSaves().length).toBeGreaterThan(0));
+    await new Promise((r) => setImmediate(r));
+    expect(fullSaves()).toHaveLength(1);
   });
 });

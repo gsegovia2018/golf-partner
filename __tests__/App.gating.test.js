@@ -469,3 +469,28 @@ describe('App gating: push tap that launches the app', () => {
     expect(mockNavRef.navigate).toHaveBeenCalledTimes(1);
   });
 });
+
+// A token refresh hands AuthContext a new session object for the same user; it
+// must not re-run the per-user setup (settings reconcile, push registration).
+describe('App: per-user setup is keyed on the user id', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    Linking.addEventListener.mockReturnValue({ remove: jest.fn() });
+    mockRegisteredScreens.length = 0;
+  });
+
+  test('a refreshed session for the same user does not re-register push or re-hydrate', async () => {
+    const { registerPushToken } = require('../src/lib/pushNotifications');
+    const { hydrateAppSettings } = require('../src/store/settingsStore');
+    const utils = await renderAtUrl(null, { session: SESSION });
+    const pushCalls = registerPushToken.mock.calls.length;
+    const hydrateCalls = hydrateAppSettings.mock.calls.length;
+    expect(pushCalls).toBeGreaterThan(0);
+
+    mockAuth.session = { ...SESSION, access_token: 'refreshed' };
+    await act(async () => { utils.rerender(React.createElement(App)); });
+
+    expect(registerPushToken.mock.calls.length).toBe(pushCalls);
+    expect(hydrateAppSettings.mock.calls.length).toBe(hydrateCalls);
+  });
+});

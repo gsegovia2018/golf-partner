@@ -3,7 +3,7 @@ import * as ImageManipulator from 'expo-image-manipulator';
 import * as VideoThumbnails from 'expo-video-thumbnails';
 import { File as FsFile } from 'expo-file-system';
 import { supabase } from './supabase';
-import { insertMediaRow } from '../store/mediaStore';
+import { insertMediaRow, deleteMedia } from '../store/mediaStore';
 import { generateVideoThumbWeb } from './videoThumbWeb';
 import { MAX_VIDEO_UPLOAD_BYTES, MAX_VIDEO_UPLOAD_LABEL } from './mediaLimits';
 import { t } from '../i18n';
@@ -115,7 +115,9 @@ async function uploadFile(path, uri, contentType, { kind } = {}) {
   if (error) throw error;
 }
 
-export async function processUpload(entry) {
+// `isCancelled` (from the upload worker) says whether the queue entry was
+// deleted while this ran — see the two checks around the insert.
+export async function processUpload(entry, { isCancelled } = {}) {
   const { id, tournamentId, roundId, holeIndex, kind, localUri, durationS,
           caption, uploaderLabel, mimeType, fileName } = entry;
 
@@ -169,10 +171,22 @@ export async function processUpload(entry) {
       finalThumbPath = storagePath;
     }
 
+    // Deleted before the row exists: drop the files we just uploaded.
+    if (isCancelled && await isCancelled()) {
+      await supabase.storage.from(BUCKET).remove([...new Set([storagePath, finalThumbPath])]);
+      return { cancelled: true };
+    }
+
     await insertMediaRow({
       id, tournamentId, roundId, holeIndex, kind,
       storagePath, thumbPath: finalThumbPath, durationS, caption, uploaderLabel,
     });
+
+    // Deleted while the row was being inserted: delete it again.
+    if (isCancelled && await isCancelled()) {
+      await deleteMedia({ id, storagePath, thumbPath: finalThumbPath });
+      return { cancelled: true };
+    }
 
     return { storagePath, thumbPath: finalThumbPath };
   } finally {
