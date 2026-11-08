@@ -45,6 +45,11 @@ export const BLOCKED_GRACE_MS = 5 * 60 * 1000;
 
 const RANK = { idle: 0, pending: 1, syncing: 2, error: 3 };
 
+/** The worse of two statuses — e.g. the card machine's and the setup queue's. */
+export function worstSyncStatus(a, b) {
+  return (RANK[b] ?? 0) > (RANK[a] ?? 0) ? b : a;
+}
+
 /** One tournament's status from its record (or none) and whether it is pushing. */
 export function tidSyncStatus(rec, { inFlight = false, online = true, now = Date.now() } = {}) {
   const unsettled = inFlight || !!(rec && (rec.failed || rec.remaining || rec.pullFailed));
@@ -76,7 +81,7 @@ export function deriveSyncStatus({ records, inFlight = [], online = true, now = 
     const s = tidSyncStatus(records.get(tid), { inFlight: pushing.has(tid), online, now });
     if (s === SYNC_STATUS.IDLE) continue;
     byTid.set(tid, s);
-    if (RANK[s] > RANK[status]) status = s;
+    status = worstSyncStatus(status, s);
   }
   return { status, byTid };
 }
