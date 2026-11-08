@@ -269,8 +269,12 @@ export function applyToTournament(t, m) {
       // Null reopens. Otherwise first write wins: the feed and history sort
       // on this stamp, so re-finishing (a stale copy that never saw the
       // stamp, or a replayed queued mutation) must not move the entry.
-      if (m.finishedAt == null) t.finishedAt = null;
-      else if (!t.finishedAt) t.finishedAt = m.finishedAt;
+      // A reopen also stamps `reopenedAt`, so a game whose every hole is
+      // scored stays open until it is finished again (gamePhase.js).
+      if (m.finishedAt == null) {
+        t.finishedAt = null;
+        if (m.reopenedAt) t.reopenedAt = m.reopenedAt;
+      } else if (!t.finishedAt) t.finishedAt = m.finishedAt;
       break;
     }
     case 'tournament.setMe': {

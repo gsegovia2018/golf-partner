@@ -11,10 +11,11 @@ import { useTheme } from '../theme/ThemeContext';
 import { useT, t as translate } from '../i18n';
 import {
   loadTournament, subscribeTournamentChanges, DEFAULT_SETTINGS, buildTeamsForMode,
-  normalizeRoundHandicaps, isRoundComplete,
+  normalizeRoundHandicaps,
   getActiveTournamentSnapshot, getTournamentSnapshot, getTournament,
 } from '../store/tournamentStore';
 import { mutate } from '../store/mutate';
+import { roundPhase, isFinished } from '../store/gamePhase';
 import { deleteShotsForRound } from '../store/shotStore';
 import { normalizeRoundNotes, roundNoteText } from '../store/roundNotes';
 import { isScoringModeAllowed, fallbackScoringMode } from '../components/ScoringModePicker';
@@ -452,7 +453,7 @@ export default function EditTournamentScreen({ navigation, route }) {
         {rounds.map((r, ri) => {
           // Finished rounds are score-edit locked, but can still be removed
           // from history when another round remains in the tournament.
-          const finished = isRoundComplete(r, players) || !!tournament?.finishedAt;
+          const finished = isFinished(roundPhase(tournament, r, { players }));
           const canRemove = canRemoveRoundFromEditor({ ...tournament, rounds }, ri);
           // A round with a league card keeps the holes and tees it was announced with.
           const leagueRound = leagueCardsOf(tournament).some((e) => e.roundId === r.id);
