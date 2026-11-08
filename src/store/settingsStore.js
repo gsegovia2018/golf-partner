@@ -57,8 +57,9 @@ export const DEFAULT_APP_SETTINGS = {
   // Miss reasons (spec §4.3): 'ask' = the Why? sheet opens on a tapped miss;
   // 'manual' = only from the Why? chip; 'off' = no chips or sheet.
   missReasons: 'ask',
-  // Aim tips (aim-tips spec §2.3): a one-line aim tip on the live hole when
-  // your misses lean one way. Boolean; anything else reads the base value.
+  // Aim tips (aim-tips spec §2.3): an aim tip on the live hole when the hole
+  // itself changes it (trouble in play, a distance with its own miss pattern).
+  // Boolean; anything else reads the base value.
   aimTips: true,
   // GPS trail experiment (owner-only): saves this phone's own position
   // during live rounds to golf_gps_trail so automatic shot detection can be

@@ -52,10 +52,15 @@ describe('holeLengthM', () => {
   });
 });
 
+// A bunker on the right of the fairway ~260 m out: in reach of a 260 m drive.
+const teeBunker = { kind: 'bunker', poly: [[40.0023, -2.9997], [40.0024, -2.9997], [40.0024, -2.9996]] };
+const withTeeBunker = { ...geometry, hazards: [...geometry.hazards, teeBunker] };
+const bare = { ...geometry, hazards: [] };
+
 describe('holeBriefing', () => {
-  it('gives both lines with the expected approach distance', () => {
-    const b = holeBriefing({ par: 4, stats: statsWith(), geometry });
-    expect(b.tee).toMatchObject({ shot: 'tee', aim: expect.stringMatching(/edge|middle/) });
+  it('gives both lines when trouble is in play on each shot', () => {
+    const b = holeBriefing({ par: 4, stats: statsWith(), geometry: withTeeBunker });
+    expect(b.tee).toMatchObject({ shot: 'tee', hazard: { kind: 'bunker', side: 'right' } });
     expect(b.approach).toMatchObject({ shot: 'approach', miss: 'right' });
     expect(b.approach.detail.params.bucket).toBe('100-150');
     expect(b.approachMeters).toBe(140);
@@ -63,6 +68,10 @@ describe('holeBriefing', () => {
   it('names the green bunker on the miss side on the approach line', () => {
     const b = holeBriefing({ par: 4, stats: statsWith(), geometry });
     expect(b.approach.hazard).toEqual({ kind: 'bunker', side: 'right' });
+  });
+  it('drops the tee line when nothing is in reach of the drive', () => {
+    const b = holeBriefing({ par: 4, stats: statsWith(), geometry });
+    expect(b.tee).toBeNull();
   });
   it('gives only the approach line on a par 3', () => {
     const g = { ...geometry, greenCenter: [40.0015, -3] }; // ~167 m
@@ -74,7 +83,7 @@ describe('holeBriefing', () => {
     expect(b.approachMeters).toBe(170);
   });
   it('gives only the tee line when the approach pattern is too thin', () => {
-    const b = holeBriefing({ par: 4, stats: statsWith({ approach: false }), geometry });
+    const b = holeBriefing({ par: 4, stats: statsWith({ approach: false }), geometry: withTeeBunker });
     expect(b.tee).not.toBeNull();
     expect(b.approach).toBeNull();
   });
@@ -82,15 +91,19 @@ describe('holeBriefing', () => {
     const b = holeBriefing({ par: 4, stats: statsWith({ approach: false, tee: false }), geometry });
     expect(b).toEqual({ tee: null, approach: null, approachMeters: null });
   });
-  it('pools the approach when there is no geometry or no drive average', () => {
+  it('keeps a trouble-free approach only when its distance differs from the usual pattern', () => {
+    const stats = statsWith();
+    stats.approachTendency = { directionKnown: 12, byDirection: { left: 10, right: 2 } };
+    expect(holeBriefing({ par: 4, stats, geometry: bare }).approach).toMatchObject({ aim: 'left-half' });
+    stats.approachTendency = { directionKnown: 12, byDirection: { left: 2, right: 10 } };
+    expect(holeBriefing({ par: 4, stats, geometry: bare }).approach).toBeNull();
+  });
+  it('shows nothing on an unmapped hole: the bare pattern is the same everywhere', () => {
     const stats = statsWith();
     stats.approachTendency = { directionKnown: 12, byDirection: { left: 2, right: 10 } };
-    const noMap = holeBriefing({ par: 4, stats, geometry: null });
-    expect(noMap.approach.evidence.scope).toBe('all');
-    expect(noMap.approachMeters).toBeNull();
-    const noDrive = holeBriefing({ par: 4, stats: { ...stats, driveDistance: null }, geometry });
-    expect(noDrive.approach.evidence.scope).toBe('all');
-    expect(noDrive.approachMeters).toBeNull();
+    expect(holeBriefing({ par: 4, stats, geometry: null })).toEqual({ tee: null, approach: null, approachMeters: null });
+    expect(holeBriefing({ par: 4, stats: { ...stats, driveDistance: null }, geometry }).approach)
+      .toMatchObject({ evidence: { scope: 'all' }, hazard: { side: 'right' } });
   });
   it('is empty without stats', () => {
     expect(holeBriefing({ par: 4, stats: null, geometry })).toEqual({ tee: null, approach: null, approachMeters: null });
