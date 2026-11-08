@@ -350,13 +350,17 @@ function AppNavigator() {
     return () => sub.remove();
   }, []);
 
+  // Keyed on the user id, not the session object: a token refresh or a
+  // foreground restore hands over a new session for the same user and must
+  // not re-run the settings reconcile and push registration.
+  const userId = session?.user?.id ?? null;
   useEffect(() => {
     // Local mirror loads even signed-out; server reconcile happens once a
     // session exists (hydrateAppSettings no-ops server-side without a user).
     hydrateAppSettings();
-    setCrashReportUser(session?.user?.id);
-    if (session) registerPushToken();
-  }, [session]);
+    setCrashReportUser(userId);
+    if (userId) registerPushToken();
+  }, [userId]);
 
   // First-run gate for FRESH SIGN-UPS only: the signup trigger creates the
   // profile row with just display_name, so a missing username means the
@@ -370,7 +374,6 @@ function AppNavigator() {
   // so does a null profile — loadProfile() returns null when the auth client
   // can't produce a user, never for a real account, so treating it as
   // "needs onboarding" would show the username screen to established users.
-  const userId = session?.user?.id ?? null;
   const isAnonUser = !!session?.user?.is_anonymous;
   const [onboarding, setOnboarding] = useState(null);
   useEffect(() => {
