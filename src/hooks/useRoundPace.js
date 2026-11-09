@@ -83,7 +83,7 @@ export function useRoundPace({
       played: scored.length,
       remaining,
       prior: priorPace(getPaceHistory(), round.courseName).minPerHole,
-      dusk: sun?.dusk ?? null,
+      dusk: sun?.dark ?? null,
     });
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [on, scores, holes, state.cardsByAuthor, createdAt, mapPoint, phonePoint, now, historyVersion]);

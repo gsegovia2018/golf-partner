@@ -6,9 +6,11 @@
 // with a prior — the club's usual pace from earlier rounds, else the
 // player's, else DEFAULT_MIN_PER_HOLE — weighted as PRIOR_WEIGHT holes.
 //
-// Daylight ends at civil dusk (sun 6° below the horizon, ~30 min after
-// sunset in Spain): golf stops being playable around then. Computed on the
-// phone from the course's coordinates, so it works with no signal.
+// Light for golf ends DARK_AFTER_SUNSET_MS after sunset: a few minutes past
+// it, a ball in the air is already hard to follow (RACE, 9 Nov 2026: hard at
+// 18:10, sunset 18:04). Civil dusk (sun 6° down, ~30 min later) is when you
+// can still walk, not play. Computed on the phone from the course's
+// coordinates, so it works with no signal.
 
 const MIN = 60 * 1000;
 export const DEFAULT_MIN_PER_HOLE = 14.5; // ≈ 4h20 for 18
@@ -17,13 +19,15 @@ const MIN_PACE = 6;
 const MAX_PACE = 30;
 // Finishing this close to dark counts as a risk too: shown as "light until".
 export const TIGHT_MARGIN_MS = 15 * MIN;
+export const DARK_AFTER_SUNSET_MS = 5 * MIN;
 
 const RAD = Math.PI / 180;
 const J1970 = 2440587.5;
 const J2000 = 2451545;
 const OBLIQUITY = 23.4397 * RAD;
 
-// Sunset and civil dusk (ms) on the day of `dateMs` at [lat, lng], or null
+// Sunset, civil dusk and `dark` (sunset + DARK_AFTER_SUNSET_MS: when golf
+// stops being playable), in ms, on the day of `dateMs` at [lat, lng], or null
 // when the sun does not set (polar day/night).
 export function sunTimes(dateMs, lat, lng) {
   if (![dateMs, lat, lng].every(Number.isFinite)) return null;
@@ -46,7 +50,7 @@ export function sunTimes(dateMs, lat, lng) {
   };
   const sunset = setAt(-0.833);
   const dusk = setAt(-6);
-  return sunset == null || dusk == null ? null : { sunset, dusk };
+  return sunset == null || dusk == null ? null : { sunset, dusk, dark: sunset + DARK_AFTER_SUNSET_MS };
 }
 
 function median(xs) {
