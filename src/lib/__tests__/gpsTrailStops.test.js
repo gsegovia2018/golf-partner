@@ -90,4 +90,34 @@ describe('the walk drawn on the map', () => {
     expect(runs[1]).toEqual([ll(150, 10), ll(160, 10)]);
     expect(walkForHole(walk, holes, 2)).toEqual([[ll(300, 200), ll(150, 200)]]);
   });
+
+  test('extendWalk stamps new points with the scorecard hole when it is known', () => {
+    const walk = extendWalk([], [at(0, 0), at(1, 6)], undefined, 14);
+    expect(walk.map((p) => p[2])).toEqual([14, 14]);
+    expect(extendWalk(walk, [at(2, 12)])[2]).toHaveLength(2);
+  });
+
+  test('walkForHole draws a stamped point on its hole, even beside a nearer line', () => {
+    // Side-by-side holes 60 m apart (RACE 14 and 15): walking hole 1's left
+    // side is nearer hole 2's line.
+    const holes = [
+      { number: 1, start: ll(0), pin: ll(400) },
+      { number: 2, start: ll(400, -60), pin: ll(0, -60) },
+    ];
+    const left = [ll(100, -40), ll(150, -45), ll(200, -40)];
+    expect(walkForHole(left, holes, 1)).toEqual([]); // unstamped: nearest line
+    const stamped = left.map((p) => [...p, 1]);
+    expect(walkForHole(stamped, holes, 1)).toEqual([left]);
+    expect(walkForHole(stamped, holes, 2)).toEqual([]);
+  });
+
+  test('walkForHole ignores a stamp far from its hole (scorecard not moved on)', () => {
+    const holes = [
+      { number: 1, start: ll(0), pin: ll(300) },
+      { number: 2, start: ll(0, 500), pin: ll(300, 500) },
+    ];
+    const onTwo = [[...ll(100, 500), 1], [...ll(150, 500), 1]];
+    expect(walkForHole(onTwo, holes, 1)).toEqual([]);
+    expect(walkForHole(onTwo, holes, 2)).toEqual([[ll(100, 500), ll(150, 500)]]);
+  });
 });

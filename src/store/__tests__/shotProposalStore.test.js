@@ -89,6 +89,14 @@ describe('walk and green landing', () => {
     expect(JSON.parse(await AsyncStorage.getItem(`${WALK_PREFIX}t1-r0|0`))).toHaveLength(walk.length);
   });
 
+  test('each walk point carries the hole on the scorecard when it was walked', async () => {
+    setDetectionHole(14);
+    await feedShotDetection([fix(0, 0), fix(2, 6)]);
+    setDetectionHole(15);
+    await feedShotDetection([fix(4, 12)]);
+    expect(getRoundWalk('t1-r0', 0).map((p) => p[2])).toEqual([14, 14, 15]);
+  });
+
   test('closeHoleOnGreen adds the landing once and marks the stop used', async () => {
     await feedShotDetection(standThenWalk());
     const [stop] = getRoundStops('t1-r0', 0);
