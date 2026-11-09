@@ -23,6 +23,11 @@ describe('sunTimes', () => {
     expect(twilight).toBeLessThan(36);
   });
 
+  it('puts the end of playable light 5 min after sunset', () => {
+    const r = sunTimes(at('2026-11-02T12:00:00Z'), ...MADRID);
+    expect(r.dark - r.sunset).toBe(5 * MIN);
+  });
+
   it('gives the same day for a morning or an evening call', () => {
     const a = sunTimes(at('2026-11-02T07:00:00Z'), ...MADRID);
     const b = sunTimes(at('2026-11-02T20:00:00Z'), ...MADRID);
