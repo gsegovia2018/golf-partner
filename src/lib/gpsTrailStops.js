@@ -210,34 +210,49 @@ export function assignStopsByPlay(stops, holes, { maxM = 60, strayM = 150, gapMs
   return byHole;
 }
 
-// The walk drawn on the hole map: `walk` ([[lat,lng],...], in time order) with
-// `points` (trail points) appended, keeping one point every `stepM` metres so
-// a round stays a few thousand points. Poor fixes are dropped (cleanTrail).
+// The walk drawn on the hole map: `walk` ([[lat,lng,hole?],...], in time
+// order) with `points` (trail points) appended, keeping one point every
+// `stepM` metres so a round stays a few thousand points. Poor fixes are
+// dropped (cleanTrail). `hole` is the hole on the scorecard when the points
+// were recorded; each new point carries it, when known, as a third element.
 export const WALK_STEP_M = 5;
-export function extendWalk(walk, points, stepM = WALK_STEP_M) {
+export function extendWalk(walk, points, stepM = WALK_STEP_M, hole = null) {
   const out = walk ? walk.slice() : [];
   for (const p of cleanTrail(points)) {
     const last = out[out.length - 1];
-    if (!last || haversine(last, [p.lat, p.lng]) >= stepM) out.push([p.lat, p.lng]);
+    if (!last || haversine(last, [p.lat, p.lng]) >= stepM) {
+      out.push(Number.isInteger(hole) ? [p.lat, p.lng, hole] : [p.lat, p.lng]);
+    }
   }
   return out;
 }
 
-// The parts of a round's walk that belong to one hole: each point goes to the
-// hole whose tee→green line is nearest (within `maxM`, as assignStopsToHoles),
-// and a run of this hole's points is one polyline. Returns [[[lat,lng],...]],
-// runs of a single point dropped.
-export function walkForHole(walk, holes, holeNumber, { maxM = 60 } = {}) {
+// The parts of a round's walk that belong to one hole, each run of this
+// hole's points one polyline. A point stamped with the scorecard's hole goes
+// to that hole while its tee→green line is within `strayM` (the golfer said
+// which hole they were playing: on side-by-side holes the nearest line is
+// often the other one). Anything else (an unstamped point, from a walk saved
+// before stamping, or one far from its stamped hole: the scorecard was not
+// moved on) goes to the hole whose line is nearest, within `maxM`, as
+// assignStopsToHoles. Returns [[[lat,lng],...]], runs of a single point dropped.
+export function walkForHole(walk, holes, holeNumber, { maxM = 60, strayM = 150 } = {}) {
   const refs = (holes ?? []).map((h) => ({ number: h.number, refs: holeRefs(h) })).filter((h) => h.refs);
+  const byNumber = new Map(refs.map((h) => [h.number, h.refs]));
   const runs = [];
   let run = [];
   for (const pt of walk ?? []) {
-    let best = null;
-    for (const h of refs) {
-      const d = segmentDistance(pt, h.refs.tee, h.refs.green);
-      if (d <= maxM && (!best || d < best.d)) best = { number: h.number, d };
+    const stamped = byNumber.get(pt[2]);
+    let owner = null;
+    if (stamped && segmentDistance(pt, stamped.tee, stamped.green) <= strayM) owner = pt[2];
+    else {
+      let best = null;
+      for (const h of refs) {
+        const d = segmentDistance(pt, h.refs.tee, h.refs.green);
+        if (d <= maxM && (!best || d < best.d)) best = { number: h.number, d };
+      }
+      owner = best?.number ?? null;
     }
-    if (best?.number === holeNumber) run.push(pt);
+    if (owner === holeNumber) run.push([pt[0], pt[1]]);
     else { if (run.length > 1) runs.push(run); run = []; }
   }
   if (run.length > 1) runs.push(run);

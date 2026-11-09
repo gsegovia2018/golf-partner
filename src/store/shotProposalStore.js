@@ -14,8 +14,9 @@ import { shotsForHole, insertShotAt, logShot } from './shotStore';
 // persisted under PROPOSALS_PREFIX + `<roundId>|<roundIndex>` (on web that is
 // localStorage, which is also how the proposals are seeded for testing).
 // Confirming writes a normal shot through shotStore. Raw fixes stay in memory;
-// a thinned copy of them (one point every WALK_STEP_M) is kept per round under
-// WALK_PREFIX as the walk the hole map draws.
+// a thinned copy of them (one point every WALK_STEP_M, each stamped with the
+// scorecard's hole) is kept per round under WALK_PREFIX as the walk the hole
+// map draws.
 // shortcut: the open (not yet closed) stop is lost if Android kills the process
 // mid-stop; persist the buffer if device tests show that happening.
 
@@ -125,7 +126,8 @@ export function feedShotDetection(locations) {
       const { stops, rest } = takeClosedStops(buffer);
       buffer = rest;
       await loadShotProposals(active.roundId, active.roundIndex);
-      await saveWalk(key, extendWalk(walks.get(key), points).slice(-MAX_WALK_POINTS), { force: stops.length > 0 });
+      const walk = extendWalk(walks.get(key), points, undefined, holeNow).slice(-MAX_WALK_POINTS);
+      await saveWalk(key, walk, { force: stops.length > 0 });
       if (!stops.length) return 0;
       const fresh = stops.map((s) => ({
         id: String(s.start), start: s.start, end: s.end, lat: s.lat, lng: s.lng, hole: holeNow, status: 'open',
