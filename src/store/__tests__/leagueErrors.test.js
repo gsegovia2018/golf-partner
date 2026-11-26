@@ -68,6 +68,8 @@ describe('leagueErrorDescriptor', () => {
   test('the English text is the server sentence, so English shows exactly what the server said', async () => {
     for (const { hint, message } of serverRaises()) {
       if (message.includes('%') || UNMAPPED.some((re) => re.test(message))) continue;
+      // Written in both languages for apps too old to translate it (below).
+      if (hint === 'update_required') continue;
       expect(leagueErrorText(new LeagueError(message, { hint }))).toBe(message);
     }
     for (const [hint, message] of Object.entries(SAMPLES)) {
@@ -121,6 +123,11 @@ describe('leagueErrorDescriptor', () => {
       .toBe('Las dos cuentas tienen tarjeta en octubre de 2026. Anula una primero.');
     expect(leagueErrorText(new LeagueError('That player already holds Kiko G. in this league.', { hint: 'has_spot' })))
       .toBe('Ese jugador ya tiene la plaza Kiko G. en esta liga.');
+    // An old app's refusal carries both languages; this app shows one.
+    const update = 'Actualiza la app para unirte a esta liga. Update the app to join this league.';
+    expect(leagueErrorText(new LeagueError(update, { hint: 'update_required' }))).toBe('Actualiza la app para unirte a esta liga.');
+    await setLanguagePref('en');
+    expect(leagueErrorText(new LeagueError(update, { hint: 'update_required' }))).toBe('Update the app to join this league.');
   });
 
   test('a reworded server sentence still translates by its hint when the hint has one sentence', async () => {

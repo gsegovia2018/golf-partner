@@ -75,6 +75,12 @@ async function rpc(fn, args) {
   return res.data;
 }
 
+// PostgREST's "no function with that name / those arguments" (PGRST202):
+// a server without the newest migration. Callers fall back to the old call.
+export function isMissingFunction(error) {
+  return error?.code === 'PGRST202' || /Could not find the function/i.test(String(error?.message ?? ''));
+}
+
 async function selectRows(query) {
   if (isOfflineNow()) throw new LeagueError(OFFLINE_MESSAGE, { offline: true });
   let res;
@@ -638,13 +644,25 @@ export async function removeLeagueInvitee(leagueId, inviteeId) {
 
 // Admin: pending join requests, oldest first (rowToJoinRequest). A reclaim
 // carries `holder`, the account holding the spot now. 42501 for a non-admin.
+// A server without join requests yet has none: [].
 export async function listLeagueJoinRequests(leagueId) {
-  return ((await rpc('get_league_join_requests', { p_league: leagueId })) ?? []).map(rowToJoinRequest);
+  try {
+    return ((await rpc('get_league_join_requests', { p_league: leagueId })) ?? []).map(rowToJoinRequest);
+  } catch (e) {
+    if (isMissingFunction(e)) return [];
+    throw e;
+  }
 }
 
-// My latest join request in the league of this invite code, or null.
+// My latest join request in the league of this invite code, or null (also
+// on a server without join requests yet).
 export async function getMyLeagueJoinRequest(code) {
-  return rowToJoinRequest(await rpc('get_my_league_join_request', { p_code: code }));
+  try {
+    return rowToJoinRequest(await rpc('get_my_league_join_request', { p_code: code }));
+  } catch (e) {
+    if (isMissingFunction(e)) return null;
+    throw e;
+  }
 }
 
 // The requester withdraws a pending request. Hint 'not_pending' once decided.
@@ -676,11 +694,20 @@ export async function decideLeagueJoinRequest(requestId, approve, handicap = nul
 // is refused (hint 'account_required'), and the server may answer with a join
 // request instead of a membership (`pending` true, `kind` 'new' | 'reclaim'):
 // a spot someone else holds, or no spot in a league that has spots.
+// `p_client: 2` says this app reads those answers (an older one is told to
+// update); a server from before the gate has no p_client, so the call is
+// made again without it, and its answer (no `pending`) reads as joined.
 export async function joinLeague(code, proposedHandicap = null, displayName = null, inviteeId = null) {
   const args = { p_code: code, p_proposed_handicap: proposedHandicap };
   if (displayName) args.p_display_name = displayName;
   if (inviteeId) args.p_invitee = inviteeId;
-  const d = await rpc('join_league', args);
+  let d;
+  try {
+    d = await rpc('join_league', { ...args, p_client: JOIN_CLIENT_VERSION });
+  } catch (e) {
+    if (!isMissingFunction(e)) throw e;
+    d = await rpc('join_league', args);
+  }
   return {
     leagueId: d.league_id,
     pending: d.pending === true,
@@ -692,6 +719,8 @@ export async function joinLeague(code, proposedHandicap = null, displayName = nu
 // Admin; their own handicap only when no other admin exists (hint
 // 'own_handicap'). The members are told. Returns the value stored (clamped to
 // the league cap).
+export const JOIN_CLIENT_VERSION = 2;
+
 export async function setLeagueHandicap(leagueId, userId, value) {
   return Number(await rpc('set_league_handicap', { p_league: leagueId, p_user: userId, p_value: value }));
 }

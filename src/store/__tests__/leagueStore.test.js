@@ -190,10 +190,30 @@ describe('RPC params', () => {
   test('joinLeague', async () => {
     ok({ league_id: 'L1', pending: false });
     expect(await joinLeague('ABC', 20)).toEqual({ leagueId: 'L1', pending: false, requestId: null, kind: null });
-    expect(lastRpc()).toEqual(['join_league', { p_code: 'ABC', p_proposed_handicap: 20 }]);
+    expect(lastRpc()).toEqual(['join_league', { p_code: 'ABC', p_proposed_handicap: 20, p_client: 2 }]);
     // A server before 20261126000001 sends league_id only: joined.
     ok({ league_id: 'L1' });
     expect(await joinLeague('ABC', 20)).toMatchObject({ leagueId: 'L1', pending: false });
+  });
+
+  test('joinLeague on a server without p_client calls again without it', async () => {
+    const { supabase } = require('../../lib/supabase');
+    const spy = jest.spyOn(supabase, 'rpc').mockResolvedValueOnce({
+      data: null, error: { code: 'PGRST202', message: 'Could not find the function public.join_league(p_client, p_code)' },
+    });
+    ok({ league_id: 'L1' });
+    expect(await joinLeague('ABC', 20)).toMatchObject({ leagueId: 'L1', pending: false });
+    expect(spy.mock.calls.map((c) => c[1].p_client)).toEqual([2, undefined]);
+    spy.mockRestore();
+  });
+
+  test('join request reads on a server without them: none', async () => {
+    const { supabase } = require('../../lib/supabase');
+    const missing = { data: null, error: { code: 'PGRST202', message: 'Could not find the function' } };
+    const spy = jest.spyOn(supabase, 'rpc').mockResolvedValue(missing);
+    expect(await listLeagueJoinRequests('L1')).toEqual([]);
+    expect(await getMyLeagueJoinRequest('ABC')).toBeNull();
+    spy.mockRestore();
   });
 
   test('joinLeague can answer with a join request', async () => {
@@ -221,7 +241,7 @@ describe('RPC params', () => {
     ok({ league_id: 'L1' });
     await joinLeague('ABC', 18.4, 'Javi Ortega', 'I1');
     expect(lastRpc()).toEqual(['join_league', {
-      p_code: 'ABC', p_proposed_handicap: 18.4, p_display_name: 'Javi Ortega', p_invitee: 'I1',
+      p_code: 'ABC', p_proposed_handicap: 18.4, p_display_name: 'Javi Ortega', p_invitee: 'I1', p_client: 2,
     }]);
   });
 

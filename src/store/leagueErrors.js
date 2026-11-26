@@ -100,6 +100,7 @@ const ENTRIES = [
   // Join requests (20261126000000).
   ['already_member', /^You are already in this league\.$/, 'alreadyInLeague'],
   ['account_required', /^You need an account to play in a league\.$/, 'accountRequired'],
+  ['update_required', /^Actualiza la app para unirte a esta liga\. Update the app to join this league\.$/, 'updateRequired'],
   ['already_member', /^(.+) is already in this league\.$/, 'playerAlreadyInLeague', (m) => ({ name: m[1] })],
   ['own_spot', /^That spot is already yours\.$/, 'spotAlreadyYours'],
   ['not_pending', /^That request has already been decided\.$/, 'requestDecided'],

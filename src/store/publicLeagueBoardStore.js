@@ -40,7 +40,8 @@ export async function getPublicLeagueBoard(token) {
 
 // The same payload for the league of this invite code, read-only, while my
 // latest join request there waits for an admin or was rejected (I am not on
-// it). Throws PublicBoardError with code '42501' otherwise.
+// it). Throws PublicBoardError with code '42501' otherwise, and 'PGRST202'
+// on a server without it.
 export async function getPendingLeagueBoard(code) {
   if (!code) return null;
   return boardRpc('get_pending_league_board', { p_code: code });
