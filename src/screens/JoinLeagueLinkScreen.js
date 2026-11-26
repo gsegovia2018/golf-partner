@@ -6,34 +6,41 @@ import { Feather } from '@expo/vector-icons';
 import { useTheme } from '../theme/ThemeContext';
 import { buttonStyles } from '../components/ui/Buttons';
 import LeagueHero from '../components/league/LeagueHero';
-import { useT, formatNumber, formatDate } from '../i18n';
+import { useT, tr, formatNumber, formatDate } from '../i18n';
 import { signOut } from '../lib/signOut';
-import { signInAnonymously } from '../lib/oauth';
+import { signUpForLeague } from '../lib/leagueSignUp';
 import {
   holdLeagueJoin, releaseLeagueJoin, markJustJoined, consumeLoginTab,
 } from '../lib/leagueJoinHandoff';
 import { getLeagueInvitePreview, getLeagueInvitee } from '../store/leagueStore';
+import { joinAction, spotsForPicking, joinRequestTitle } from '../store/leagueJoinRequest';
 import useLeagueJoin from '../hooks/useLeagueJoin';
+import useAuthSignIn from '../hooks/useAuthSignIn';
 import { parseMemberHandicap } from '../store/leagueDraft';
 import { formatEuros, currentMonthKey, firstName } from '../store/leagueView';
 import AuthForm from '../components/AuthForm';
-import GuestIdentityFields, { LabeledField, guestIdentityErrors } from '../components/league/GuestIdentityFields';
+import { LabeledField } from '../components/league/GuestIdentityFields';
+import LeagueAccountForm, { accountFormErrors } from '../components/league/LeagueAccountForm';
 import InitialsAvatar from '../components/league/InitialsAvatar';
+import StatusChip from '../components/league/StatusChip';
+import JoinRequestSentCard from '../components/league/JoinRequestSentCard';
 import AuthScreen from './AuthScreen';
 
 // Shown pre-session when someone opens a /league/CODE invite. One screen:
-// the league in a hero, then "I'm new" (name + email + handicap: a guest
-// session gets the email attached, which sends the link that keeps the
-// account, and joins) or "I have an account" (sign in; the navigator then
-// routes the same URL to JoinLeagueScreen's handicap confirm).
+// the league in a hero, then "I'm new" (name, email, password and handicap,
+// or Google: an account is made and joins) or "I have an account" (sign in;
+// the navigator then routes the same URL to JoinLeagueScreen). A league takes
+// accounts only: there is no guest entry here.
 //
-// When the admin saved spots for people outside the app (preview.invitees),
-// "I'm new" opens on "Who are you?": picking a name greets them with the
-// handicap the admin set and asks only for an email; "I'm not on the list"
-// opens the form below.
+// When the admin saved spots (preview.invitees), "I'm new" opens on "Who are
+// you?": every spot, the claimed ones last with «Reclamada». A free spot
+// greets with the handicap the admin set and joins at once; a claimed one
+// (usually the player's own lost account) greets with what it holds and
+// sends a request; "I'm not on the list" sends a request too. A request ends
+// on the «Pendiente» card; «Ver liga» lets the navigator open the league.
 //
 // The "I'm new" path holds the auth gate (leagueJoinHandoff) so App.js keeps
-// this screen mounted after the guest session appears, until the join lands.
+// this screen mounted after the new session appears, until the join lands.
 export default function JoinLeagueLinkScreen({ code }) {
   const { theme } = useTheme();
   const s = makeStyles(theme);
@@ -41,7 +48,7 @@ export default function JoinLeagueLinkScreen({ code }) {
 
   const mountedRef = useRef(true);
   // True while this screen holds the auth gate. A hold kept after a failed
-  // join (so a retry reuses the guest) is let go if the screen goes away:
+  // join (so a retry reuses the account) is let go if the screen goes away:
   // nobody is left to retry, and a later invite must not open on it.
   const holdingRef = useRef(false);
   useEffect(() => () => {
@@ -58,23 +65,27 @@ export default function JoinLeagueLinkScreen({ code }) {
   const [showSignIn, setShowSignIn] = useState(false);
   const [attempt, setAttempt] = useState(0); // bumped to retry the preview
   const [step, setStep] = useState('pick'); // pick | greet | form (with invitees)
-  const [picked, setPicked] = useState(null); // { id, name, handicap } once fetched
+  const [picked, setPicked] = useState(null); // the spot, as getLeagueInvitee returns it
   const [pickingId, setPickingId] = useState(null);
   const [pickError, setPickError] = useState(false);
   const [noticeDismissed, setNoticeDismissed] = useState(false);
-  const [taken, setTaken] = useState(null); // name of a spot someone else claimed
   const [proposing, setProposing] = useState(false);
+  const [sent, setSent] = useState(null); // { kind, spotName } once a request is sent
+  const [checkEmail, setCheckEmail] = useState(false);
 
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [hcpText, setHcpText] = useState('');
   const [submitted, setSubmitted] = useState(false);
-  // One join at a time (ref-guarded): a double tap can't make two guests.
+  // One join at a time (ref-guarded): a double tap can't make two accounts.
   const { join, busy } = useLeagueJoin(code);
+  // Continue with Google: the session it makes lets the navigator route the
+  // same URL to JoinLeagueScreen, which has the same spots and rules.
+  const { signInWithProvider, oauthLoading } = useAuthSignIn({ mode: 'signup' });
   const [error, setError] = useState(null); // null | { kind: 'taken' } | { kind: 'other', text }
-  // Steps already done in this attempt, so a retry after a failed join reuses
-  // the guest session instead of creating another one.
-  const stepsRef = useRef({ guest: false, email: false });
+  // Done in this attempt, so a retry after a failed join reuses the account.
+  const stepsRef = useRef({ account: false });
 
   useEffect(() => {
     let cancelled = false;
@@ -97,19 +108,23 @@ export default function JoinLeagueLinkScreen({ code }) {
 
   const cap = preview?.handicapCap ?? 30;
   const hcpValue = parseMemberHandicap(hcpText, cap);
-  const { nameError, emailError } = guestIdentityErrors({ name, email });
-  const invitees = (preview?.invitees ?? []).filter((i) => !i.claimed);
-  // A picked spot with a handicap needs no handicap field until they propose another.
+  const { nameError, emailError, passwordError } = accountFormErrors({ name, email, password });
+  const invitees = spotsForPicking(preview?.invitees);
+  const hasSpots = invitees.length > 0;
   const onSpot = step === 'greet' && !!picked;
-  const showHcpField = !onSpot || proposing || picked.handicap == null;
-  const joinHcp = showHcpField ? hcpValue : picked.handicap;
+  const reclaim = onSpot && !!picked.claimed;
+  // A free spot with a handicap needs no field until they propose another; a
+  // claimed one brings its holder's handicap.
+  const showHcpField = !onSpot || (!reclaim && (proposing || picked.handicap == null));
+  const joinHcp = showHcpField ? hcpValue : (reclaim ? null : picked.handicap);
   const hcpError = !showHcpField ? null
     : (hcpText.trim() === '' ? t('league.join.hcpLabelEnter') : (hcpValue == null ? t('league.join.hcpLabelNumber') : null));
-  const formValid = !nameError && !emailError && !hcpError;
+  const formValid = !nameError && !emailError && !passwordError && !hcpError;
   const archived = !!preview?.archived;
+  const action = joinAction({ spot: onSpot ? picked : null, hasSpots });
 
-  async function dropGuest() {
-    stepsRef.current = { guest: false, email: false };
+  async function dropSession() {
+    stepsRef.current = { account: false };
     try { await signOut(); } catch { /* already signed out */ }
   }
 
@@ -128,13 +143,12 @@ export default function JoinLeagueLinkScreen({ code }) {
         holdLeagueJoin();
       },
       prepare: async () => {
-        if (stepsRef.current.guest) return;
-        await signInAnonymously();
-        stepsRef.current.guest = true;
+        if (stepsRef.current.account) return null;
+        const made = await signUpForLeague({ email, password, name });
+        if (made !== 'session') return { stop: made };
+        stepsRef.current.account = true;
+        return null;
       },
-      email: stepsRef.current.email ? null : email,
-      name,
-      onEmailAttached: () => { stepsRef.current.email = true; },
       handicap: joinHcp,
       extra: onSpot ? [name.trim(), picked.id] : [name.trim()],
     });
@@ -146,19 +160,24 @@ export default function JoinLeagueLinkScreen({ code }) {
       releaseHold();
       return;
     }
-    if (res.status === 'emailTaken') {
-      await dropGuest();
-      if (mountedRef.current) setError({ kind: 'taken' });
-      releaseHold();
+    if (res.status === 'requested') {
+      // Signed in now; the hold keeps this screen for the «Pendiente» card.
+      if (mountedRef.current) setSent({ kind: res.kind, spotName: onSpot ? picked.name : null });
       return;
     }
-    // Failed: with a guest session already made, stay here (hold kept) so a
-    // retry reuses it; without one there is nothing to hold.
-    if (mountedRef.current) {
-      if (res.takenSpot && onSpot) setTaken(res.takenSpot);
-      else setError({ kind: 'other', text: res.text });
+    if (res.status === 'emailTaken' || res.status === 'confirmEmail' || res.status === 'throttled') {
+      // No session was made: nothing to hold.
+      releaseHold();
+      if (!mountedRef.current) return;
+      if (res.status === 'emailTaken') setError({ kind: 'taken' });
+      else if (res.status === 'confirmEmail') setCheckEmail(true);
+      else setError({ kind: 'other', text: t('auth.emailThrottled') });
+      return;
     }
-    if (!stepsRef.current.guest) releaseHold();
+    // Failed: with an account already made, stay here (hold kept) so a retry
+    // reuses it; without one there is nothing to hold.
+    if (mountedRef.current) setError({ kind: 'other', text: res.text });
+    if (!stepsRef.current.account) releaseHold();
   }
 
   async function pickInvitee(invitee) {
@@ -168,9 +187,10 @@ export default function JoinLeagueLinkScreen({ code }) {
     try {
       const spot = await getLeagueInvitee(code, invitee.id);
       if (!mountedRef.current) return;
-      if (!spot || spot.claimed) {
-        setTaken(invitee.name);
-        setPicked({ id: invitee.id, name: invitee.name, handicap: null });
+      if (!spot) {
+        // The admin removed it meanwhile.
+        setPreview((p) => ({ ...p, invitees: (p?.invitees ?? []).filter((i) => i.id !== invitee.id) }));
+        setPickError(true);
         return;
       }
       setPicked(spot);
@@ -178,6 +198,7 @@ export default function JoinLeagueLinkScreen({ code }) {
       setHcpText(spot.handicap == null ? '' : String(spot.handicap));
       setProposing(false);
       setSubmitted(false);
+      setError(null);
       setStep('greet');
     } catch {
       if (mountedRef.current) setPickError(true);
@@ -186,13 +207,9 @@ export default function JoinLeagueLinkScreen({ code }) {
     }
   }
 
-  // Back to the list. A spot that turned out to be taken disappears from it.
+  // Back to the list.
   function pickAgain() {
     if (busy) return;
-    if (taken && picked) {
-      setPreview((p) => ({ ...p, invitees: p.invitees.filter((i) => i.id !== picked.id) }));
-    }
-    setTaken(null);
     setPicked(null);
     setProposing(false);
     setError(null);
@@ -203,12 +220,11 @@ export default function JoinLeagueLinkScreen({ code }) {
   async function switchTab(next) {
     if (next === tab || busy) return;
     setError(null);
-    // A guest made by a failed "I'm new" attempt must not linger under a login.
-    if (next === 'account' && stepsRef.current.guest) {
-      await dropGuest();
+    // An account made by a failed attempt signs out: the login takes over.
+    if (next === 'account' && stepsRef.current.account) {
+      await dropSession();
       releaseHold();
     }
-
     setTab(next);
   }
 
@@ -244,12 +260,13 @@ export default function JoinLeagueLinkScreen({ code }) {
     : null;
   const admin = preview?.adminFirstName;
   const capText = formatNumber(cap, { decimals: 1 });
-  const hcpHelp = admin ? t('league.join.hcpHelp', { cap: capText, name: admin }) : t('league.join.hcpHelpAdmin', { cap: capText });
+  const byAdmin = (key, params = {}) => (admin ? t(key, { ...params, name: admin }) : t(`${key}Admin`, params));
+  const hcpHelp = action === 'request' ? byAdmin('league.join.hcpHelpRequest', { cap: capText }) : byAdmin('league.join.hcpHelp', { cap: capText });
   const showErr = (msg) => (submitted ? msg : null);
 
   // A failed preview still lets a new person join: the form shows, with a
   // note that the list couldn't load.
-  const view = invitees.length > 0 ? step : 'form';
+  const view = hasSpots ? step : 'form';
 
   const segment = (
     <View style={s.segment} accessibilityRole="tablist">
@@ -284,32 +301,15 @@ export default function JoinLeagueLinkScreen({ code }) {
     </TouchableOpacity>
   );
 
-  const errorLines = (
-    <>
-      {error?.kind === 'taken' && (
-        <Text style={s.errorText}>
-          {t('league.join.emailTaken')}{' '}
-          <Text style={s.errorLink} onPress={() => switchTab('account')} accessibilityRole="link">
-            {t('league.join.logInInstead')}
-          </Text>
-        </Text>
-      )}
-      {error?.kind === 'other' && <Text style={s.errorText}>{error.text || t('league.join.joinFailed')}</Text>}
-      {archived && <Text style={s.errorText}>{t('league.join.archived')}</Text>}
-    </>
+  const logInNote = (
+    <Text style={s.note}>
+      {t('league.join.alreadyUse')}
+      <Text style={s.errorLink} onPress={() => switchTab('account')} accessibilityRole="link">{t('league.join.logIn')}</Text>
+    </Text>
   );
 
-  const joinButton = (
-    <TouchableOpacity
-      style={[s.primaryBtn, (busy || archived) && { opacity: 0.5 }]}
-      onPress={handleJoin}
-      disabled={busy || archived}
-      activeOpacity={0.8}
-    >
-      {busy && <ActivityIndicator color={theme.text.inverse} style={{ marginRight: 8 }} />}
-      <Text style={s.primaryText} numberOfLines={1}>{preview?.name ? t('league.join.joinNamed', { name: preview.name }) : t('league.join.joinGeneric')}</Text>
-    </TouchableOpacity>
-  );
+  const errorText = error?.kind === 'other' ? (error.text || t('league.join.joinFailed'))
+    : archived ? t('league.join.archived') : null;
 
   const handicapField = (
     <>
@@ -325,20 +325,30 @@ export default function JoinLeagueLinkScreen({ code }) {
     </>
   );
 
-  // Someone else claimed the spot: say so, then back to the list.
-  const takenCard = (
-    <>
-      <View style={s.statusCard}>
-        <Feather name="alert-circle" size={18} color={theme.destructive} style={{ marginRight: 12, marginTop: 1 }} />
-        <View style={{ flex: 1 }}>
-          <Text style={s.statusTitle}>{t('league.join.takenTitle', { name: taken })}</Text>
-          <Text style={s.statusSub}>{admin ? t('league.join.takenSub', { name: admin }) : t('league.join.takenSubAdmin')}</Text>
-        </View>
-      </View>
-      <TouchableOpacity style={s.secondaryBtnFull} onPress={pickAgain} activeOpacity={0.8}>
-        <Text style={s.secondaryText}>{t('league.join.pickAgain')}</Text>
-      </TouchableOpacity>
-    </>
+  const accountForm = (
+    <LeagueAccountForm
+      withName
+      name={name}
+      onChangeName={setName}
+      nameError={showErr(nameError)}
+      email={email}
+      onChangeEmail={setEmail}
+      emailError={showErr(emailError)}
+      emailTaken={error?.kind === 'taken'}
+      onLogIn={() => switchTab('account')}
+      password={password}
+      onChangePassword={setPassword}
+      passwordError={showErr(passwordError)}
+      errorText={errorText}
+      submitLabel={action === 'request' ? t('league.join.sendRequest') : t('league.join.join')}
+      onSubmit={handleJoin}
+      busy={busy}
+      disabled={archived}
+      onGoogle={() => signInWithProvider('google')}
+      googleBusy={oauthLoading === 'google'}
+    >
+      {showHcpField && handicapField}
+    </LeagueAccountForm>
   );
 
   const pickList = (
@@ -354,10 +364,11 @@ export default function JoinLeagueLinkScreen({ code }) {
             disabled={!!pickingId}
             activeOpacity={0.7}
             accessibilityRole="button"
-            accessibilityLabel={i.name}
+            accessibilityLabel={i.claimed ? `${i.name}, ${t('league.join.claimedChip')}` : i.name}
           >
-            <InitialsAvatar name={i.name} />
+            <InitialsAvatar name={i.name} muted={i.claimed} />
             <Text style={s.listName} numberOfLines={1}>{i.name}</Text>
+            {i.claimed && <StatusChip label={t('league.join.claimedChip')} style={s.rowChip} />}
             {pickingId === i.id
               ? <ActivityIndicator color={theme.accent.primary} />
               : <Feather name="chevron-right" size={18} color={theme.text.muted} />}
@@ -373,36 +384,49 @@ export default function JoinLeagueLinkScreen({ code }) {
           <InitialsAvatar muted><Feather name="plus" size={16} color={theme.text.secondary} /></InitialsAvatar>
           <View style={{ flex: 1 }}>
             <Text style={s.listName}>{t('league.join.notOnList')}</Text>
-            <Text style={s.listSub}>{t('league.join.addYourself')}</Text>
+            <Text style={s.listSub}>{byAdmin('league.join.notOnListRequest')}</Text>
           </View>
           <Feather name="chevron-right" size={18} color={theme.text.muted} />
         </TouchableOpacity>
       </View>
       {pickError && <Text style={s.errorText}>{t('league.join.spotLoadFailedShort')}</Text>}
-      <Text style={s.note}>
-        {t('league.join.alreadyUse')}
-        <Text style={s.errorLink} onPress={() => switchTab('account')} accessibilityRole="link">{t('league.join.logIn')}</Text>
-      </Text>
+      {logInNote}
     </>
   );
 
-  const greeting = (
+  // The facts a picked spot greets with: a free one's handicap and who set
+  // it; a claimed one's league handicap, cards and claim date.
+  const facts = reclaim
+    ? [
+      [t('league.join.factHcp'), picked.holderHandicap ?? picked.handicap, (v) => formatNumber(v, { decimals: 1 })],
+      [t('league.join.factCards'), picked.holderCards, (v) => formatNumber(v)],
+      [t('league.join.claimedChip'), picked.claimedAt, (v) => formatDate(v, 'day')],
+    ].filter(([, v]) => v != null)
+    : picked?.handicap != null
+      ? [
+        [t('league.join.factHcp'), picked.handicap, (v) => formatNumber(v, { decimals: 1 })],
+        [t('league.join.factSetBy'), admin ?? t('league.join.theAdminCap'), (v) => v],
+      ]
+      : [];
+
+  const greeting = onSpot && (
     <>
       {backRow(t('league.join.notYou'), pickAgain)}
-      <Text style={s.hello} numberOfLines={2}>{t('league.join.hello', { name: firstName(picked?.name) })}</Text>
-      {picked?.handicap != null && (
+      <Text style={s.hello} numberOfLines={2}>
+        {t(reclaim ? 'league.join.helloClaimed' : 'league.join.hello', { name: firstName(picked.name) })}
+      </Text>
+      {facts.length > 0 && (
         <View style={s.factsCard}>
-          <View style={[s.factRow, s.divider]}>
-            <Text style={s.factLabel}>{t('league.join.factHcp')}</Text>
-            <Text style={s.factValue}>{formatNumber(picked.handicap, { decimals: 1 })}</Text>
-          </View>
-          <View style={s.factRow}>
-            <Text style={s.factLabel}>{t('league.join.factSetBy')}</Text>
-            <Text style={s.factValue}>{admin ?? t('league.join.theAdminCap')}</Text>
-          </View>
+          {facts.map(([label, value, show], i) => (
+            <View key={label} style={[s.factRow, i < facts.length - 1 && s.divider]}>
+              <Text style={s.factLabel}>{label}</Text>
+              <Text style={s.factValue}>{show(value)}</Text>
+            </View>
+          ))}
         </View>
       )}
-      {picked?.handicap != null && !proposing && (
+      {reclaim && <Text style={s.stepHint}>{byAdmin('league.join.reclaimHint')}</Text>}
+      {!reclaim && picked.handicap != null && !proposing && (
         <Text style={s.stepHint}>
           <Text style={s.errorLink} onPress={() => setProposing(true)} accessibilityRole="link">
             {t('league.join.proposeDifferent')}
@@ -410,20 +434,8 @@ export default function JoinLeagueLinkScreen({ code }) {
           {t('league.join.groupVotes')}
         </Text>
       )}
-      <View style={s.card}>
-        {showHcpField && handicapField}
-        <GuestIdentityFields
-          name={name}
-          onChangeName={setName}
-          email={email}
-          onChangeEmail={setEmail}
-          nameError={showErr(nameError)}
-          emailError={showErr(emailError)}
-        />
-        {errorLines}
-        {joinButton}
-        <Text style={s.note}>{t('league.join.emailLinkShort')}</Text>
-      </View>
+      <View style={s.card}>{accountForm}</View>
+      {logInNote}
     </>
   );
 
@@ -443,23 +455,6 @@ export default function JoinLeagueLinkScreen({ code }) {
     </Text>
   );
 
-  const form = (
-    <>
-      <GuestIdentityFields
-        name={name}
-        onChangeName={setName}
-        email={email}
-        onChangeEmail={setEmail}
-        nameError={showErr(nameError)}
-        emailError={showErr(emailError)}
-      />
-      {handicapField}
-      {errorLines}
-      {joinButton}
-      <Text style={s.note}>{t('league.join.emailLinkLong')}</Text>
-    </>
-  );
-
   let body;
   if (tab === 'account') {
     body = (
@@ -469,20 +464,46 @@ export default function JoinLeagueLinkScreen({ code }) {
         <View style={s.card}><AuthForm mode="signin" /></View>
       </>
     );
-  } else if (taken) {
-    body = takenCard;
-  } else if (view === 'greet') {
+  } else if (sent) {
+    body = (
+      <>
+        {hero}
+        <JoinRequestSentCard
+          title={tr(joinRequestTitle(sent))}
+          chip={t('league.home.pendingChip')}
+          sub={byAdmin('league.join.sentSub')}
+        />
+        <TouchableOpacity style={s.primaryBtn} onPress={releaseHold} activeOpacity={0.8} accessibilityRole="button">
+          <Text style={s.primaryText}>{t('league.list.hero.open')}</Text>
+        </TouchableOpacity>
+      </>
+    );
+  } else if (checkEmail) {
+    // The project still confirms emails: the join waits for the link.
+    body = (
+      <>
+        {hero}
+        <View style={s.infoCard}>
+          <Feather name="mail" size={18} color={theme.accent.primary} style={{ marginRight: 12, marginTop: 1 }} />
+          <View style={{ flex: 1 }}>
+            <Text style={s.infoTitle}>{t('auth.checkEmail.title')}</Text>
+            <Text style={s.infoSub}>{t('auth.confirmAccount.body')}</Text>
+          </View>
+        </View>
+      </>
+    );
+  } else if (view === 'greet' && onSpot) {
     body = greeting;
   } else if (view === 'pick') {
     body = <>{hero}{pickList}</>;
   } else {
     body = (
       <>
-        {invitees.length > 0 && backRow(t('league.join.pickYourName'), pickAgain)}
+        {hasSpots && backRow(t('league.join.pickYourName'), pickAgain)}
         {hero}
         {state === 'error' && !noticeDismissed && loadError}
         {segment}
-        <View style={s.card}>{form}</View>
+        <View style={s.card}>{accountForm}</View>
       </>
     );
   }
@@ -505,7 +526,6 @@ function makeStyles(theme) {
     content: { padding: 20, paddingBottom: 40, width: '100%', maxWidth: 460, alignSelf: 'center' },
     emptyTitle: { fontFamily: 'PlusJakartaSans-Bold', color: theme.text.primary, fontSize: 18, lineHeight: 24, marginTop: 14, textAlign: 'center' },
     emptyText: { fontFamily: 'PlusJakartaSans-Medium', color: theme.text.secondary, fontSize: 13, marginTop: 6, marginBottom: 18, textAlign: 'center' },
-
 
     segment: {
       flexDirection: 'row', backgroundColor: theme.bg.secondary, borderRadius: 12, padding: 4,
@@ -544,6 +564,7 @@ function makeStyles(theme) {
     listRow: { flexDirection: 'row', alignItems: 'center', minHeight: 56, paddingHorizontal: 14, paddingVertical: 8 },
     listName: { flex: 1, fontFamily: 'PlusJakartaSans-Bold', color: theme.text.primary, fontSize: 15 },
     listSub: { fontFamily: 'PlusJakartaSans-Medium', color: theme.text.secondary, fontSize: 12, marginTop: 2 },
+    rowChip: { marginLeft: 8, marginRight: 6 },
     backRow: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', minHeight: 44, marginLeft: -6 },
     backText: { fontFamily: 'PlusJakartaSans-SemiBold', color: theme.text.secondary, fontSize: 13 },
     hello: {
@@ -556,13 +577,12 @@ function makeStyles(theme) {
     factRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 14 },
     factLabel: { fontFamily: 'PlusJakartaSans-Medium', color: theme.text.secondary, fontSize: 13 },
     factValue: { fontFamily: 'PlusJakartaSans-Bold', color: theme.text.primary, fontSize: 15 },
-    statusCard: {
+    infoCard: {
       flexDirection: 'row', backgroundColor: theme.bg.card, borderRadius: 16, borderWidth: 1,
-      borderColor: theme.destructive, padding: 16, marginBottom: 12,
+      borderColor: cardBorder, padding: 16, marginBottom: 12,
     },
-    statusTitle: { fontFamily: 'PlusJakartaSans-Bold', color: theme.text.primary, fontSize: 14 },
-    statusSub: { fontFamily: 'PlusJakartaSans-Medium', color: theme.text.secondary, fontSize: 12, lineHeight: 17, marginTop: 2 },
-    secondaryBtnFull: btn.secondaryBtn,
+    infoTitle: { fontFamily: 'PlusJakartaSans-Bold', color: theme.text.primary, fontSize: 14 },
+    infoSub: { fontFamily: 'PlusJakartaSans-Medium', color: theme.text.secondary, fontSize: 12, lineHeight: 17, marginTop: 2 },
     secondaryBtn: { ...btn.secondaryBtn, paddingHorizontal: 28 },
     secondaryText: btn.secondaryText,
   });
