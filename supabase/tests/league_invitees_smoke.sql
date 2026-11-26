@@ -10,9 +10,15 @@
 --
 --   psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/league_invitees_smoke.sql
 --
--- Cast: A Marcos Admin (admin, real), G a guest, H a second guest,
--- N a real account "Nora Real", P a real account who proposes a handicap,
--- Q a real account joining without a spot, E an outsider.
+-- Cast: A Marcos Admin (admin, real), G a real account "Gil Real", H a real
+-- account "Hugo Real", X a guest, N a real account "Nora Real", P a real
+-- account who proposes a handicap, Q a real account joining without a spot,
+-- E an outsider.
+--
+-- Since 20261126000001 (league join gate) a league admits accounts only, a
+-- spot someone else holds becomes a reclaim request, and joining without a
+-- spot in a league with spots waits for an admin. Run after that migration:
+-- G and H, guests here before, are accounts now; X checks the refusal.
 -- ============================================================================
 
 BEGIN;
@@ -26,8 +32,9 @@ INSERT INTO auth.users (id, instance_id, aud, role, email, is_anonymous, created
 SELECT u.id::uuid, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated',
        u.email, u.anon, now(), now()
   FROM (VALUES ('c0000000-0000-4000-8000-00000000000a', 'inv-smoke-a@example.invalid', false),
-               ('c0000000-0000-4000-8000-000000000001', NULL,                          true),
-               ('c0000000-0000-4000-8000-000000000002', NULL,                          true),
+               ('c0000000-0000-4000-8000-000000000001', 'inv-smoke-g@example.invalid', false),
+               ('c0000000-0000-4000-8000-000000000002', 'inv-smoke-h@example.invalid', false),
+               ('c0000000-0000-4000-8000-000000000003', NULL,                          true),
                ('c0000000-0000-4000-8000-00000000000d', 'inv-smoke-n@example.invalid', false),
                ('c0000000-0000-4000-8000-00000000000b', 'inv-smoke-p@example.invalid', false),
                ('c0000000-0000-4000-8000-00000000000c', 'inv-smoke-q@example.invalid', false),
@@ -35,8 +42,9 @@ SELECT u.id::uuid, '00000000-0000-0000-0000-000000000000', 'authenticated', 'aut
 
 INSERT INTO public.profiles (user_id, display_name)
 VALUES ('c0000000-0000-4000-8000-00000000000a', 'Marcos Admin'),
-       ('c0000000-0000-4000-8000-000000000001', NULL),
-       ('c0000000-0000-4000-8000-000000000002', NULL),
+       ('c0000000-0000-4000-8000-000000000001', 'Gil Real'),
+       ('c0000000-0000-4000-8000-000000000002', 'Hugo Real'),
+       ('c0000000-0000-4000-8000-000000000003', NULL),
        ('c0000000-0000-4000-8000-00000000000d', 'Nora Real'),
        ('c0000000-0000-4000-8000-00000000000b', 'Pedro Real'),
        ('c0000000-0000-4000-8000-00000000000c', 'Quique Real'),
@@ -96,10 +104,12 @@ DO $$
 DECLARE r jsonb; i jsonb;
 BEGIN
   r := public.get_league_invite_preview((SELECT v FROM inv_ctx WHERE k='code'));
-  INSERT INTO inv_smoke (name, ok, detail) VALUES ('preview: invitees sorted by name, {id,name} only',
+  -- 20261126000001: every spot, as {id, name, claimed}.
+  INSERT INTO inv_smoke (name, ok, detail) VALUES ('preview: invitees sorted by name, {id,name,claimed} only',
     (SELECT array_agg(e->>'name' ORDER BY o) FROM jsonb_array_elements(r->'invitees') WITH ORDINALITY x(e, o))
       = ARRAY['Archived Later','Nora Spot','Pablo Spot','Pedro Spot','Remove Me']
-    AND (SELECT bool_and((SELECT array_agg(k ORDER BY k) FROM jsonb_object_keys(e) k) = ARRAY['id','name'])
+    AND (SELECT bool_and((SELECT array_agg(k ORDER BY k) FROM jsonb_object_keys(e) k) = ARRAY['claimed','id','name']
+                         AND (e->>'claimed')::boolean = false)
            FROM jsonb_array_elements(r->'invitees') e),
     r->>'invitees');
   INSERT INTO inv_smoke (name, ok, detail) VALUES ('preview: no handicap anywhere in the invitees',
@@ -135,10 +145,23 @@ EXCEPTION WHEN others THEN
   INSERT INTO inv_smoke (name, ok, detail) VALUES ('anon cannot read league_invitees', SQLSTATE = '42501', SQLERRM);
 END $$;
 
--- 3) Guest G claims Pablo's spot without typing a name -------------------------------------
+-- 3) A guest cannot claim a spot; account G claims Pablo's spot without typing a name ------
 RESET ROLE;
-SELECT set_config('request.jwt.claims', '{"sub":"c0000000-0000-4000-8000-000000000001","role":"authenticated","is_anonymous":true}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"c0000000-0000-4000-8000-000000000003","role":"authenticated","is_anonymous":true}', true);
 SET LOCAL ROLE authenticated;
+DO $$
+DECLARE v_hint text;
+BEGIN
+  PERFORM public.join_league((SELECT v FROM inv_ctx WHERE k='code'), NULL, NULL,
+                             (SELECT v::uuid FROM inv_ctx WHERE k='inv:Pablo Spot'));
+  INSERT INTO inv_smoke (name, ok, detail) VALUES ('a guest cannot claim a spot (account_required)', false, 'no error');
+EXCEPTION WHEN others THEN
+  GET STACKED DIAGNOSTICS v_hint = PG_EXCEPTION_HINT;
+  INSERT INTO inv_smoke (name, ok, detail) VALUES ('a guest cannot claim a spot (account_required)',
+    SQLSTATE = 'P0001' AND v_hint = 'account_required', SQLERRM);
+END $$;
+
+SELECT set_config('request.jwt.claims', '{"sub":"c0000000-0000-4000-8000-000000000001","role":"authenticated","is_anonymous":false}', true);
 SELECT public.join_league((SELECT v FROM inv_ctx WHERE k='code'), NULL, NULL,
                           (SELECT v::uuid FROM inv_ctx WHERE k='inv:Pablo Spot'));
 -- Re-claiming your own spot is idempotent.
@@ -168,8 +191,13 @@ END $$;
 
 RESET ROLE;
 INSERT INTO inv_smoke (name, ok, detail)
-SELECT 'guest claim: joined with the admin handicap, named after the spot, spot claimed',
-       m.joined_at IS NOT NULL AND m.league_handicap = 18.0 AND p.display_name = 'Pablo Spot'
+SELECT 'the refused guest left no trace: no member row, no name saved',
+       NOT EXISTS (SELECT 1 FROM public.league_members WHERE user_id = 'c0000000-0000-4000-8000-000000000003')
+   AND (SELECT display_name FROM public.profiles WHERE user_id = 'c0000000-0000-4000-8000-000000000003') IS NULL,
+       NULL;
+INSERT INTO inv_smoke (name, ok, detail)
+SELECT 'account claim: joined with the admin handicap, own name kept, spot claimed',
+       m.joined_at IS NOT NULL AND m.league_handicap = 18.0 AND p.display_name = 'Gil Real'
    AND i.claimed_by = m.user_id AND i.claimed_at IS NOT NULL,
        concat_ws(' / ', m.league_handicap, p.display_name, i.claimed_by)
   FROM public.league_members m
@@ -179,7 +207,7 @@ SELECT 'guest claim: joined with the admin handicap, named after the spot, spot 
    AND m.user_id = 'c0000000-0000-4000-8000-000000000001';
 INSERT INTO inv_smoke (name, ok, detail)
 -- 20261016000000 (R15): the claim is logged as the claimer's.
-SELECT 'guest claim: exactly one ''set'' event, by the claimer (re-claim added none)',
+SELECT 'account claim: exactly one ''set'' event, by the claimer (re-claim added none)',
        count(*) = 1 AND bool_and(reason = 'set' AND old IS NULL AND new = 18.0
                                  AND by_user = 'c0000000-0000-4000-8000-000000000001'),
        string_agg(reason || ':' || COALESCE(old::text, 'null') || '->' || new, ', ')
@@ -187,41 +215,48 @@ SELECT 'guest claim: exactly one ''set'' event, by the claimer (re-claim added n
  WHERE league_id = (SELECT v::uuid FROM inv_ctx WHERE k='league')
    AND user_id = 'c0000000-0000-4000-8000-000000000001';
 
--- 4) A second guest cannot take the same spot; the spot is gone from the lists -------------
-SELECT set_config('request.jwt.claims', '{"sub":"c0000000-0000-4000-8000-000000000002","role":"authenticated","is_anonymous":true}', true);
+-- 4) Someone else asking for the claimed spot gets a reclaim request, not the spot ---------
+-- (20261126000001: before it, "Someone already joined as Pablo Spot.")
+SELECT set_config('request.jwt.claims', '{"sub":"c0000000-0000-4000-8000-000000000002","role":"authenticated","is_anonymous":false}', true);
 SET LOCAL ROLE authenticated;
 DO $$
+DECLARE r jsonb;
 BEGIN
-  PERFORM public.join_league((SELECT v FROM inv_ctx WHERE k='code'), NULL, NULL,
-                             (SELECT v::uuid FROM inv_ctx WHERE k='inv:Pablo Spot'));
-  INSERT INTO inv_smoke (name, ok, detail) VALUES ('a claimed spot is refused to someone else', false, 'no error');
-EXCEPTION WHEN others THEN
-  INSERT INTO inv_smoke (name, ok, detail) VALUES ('a claimed spot is refused to someone else',
-    SQLERRM = 'Someone already joined as Pablo Spot.' AND SQLSTATE = 'P0001', SQLERRM);
+  r := public.join_league((SELECT v FROM inv_ctx WHERE k='code'), NULL, NULL,
+                          (SELECT v::uuid FROM inv_ctx WHERE k='inv:Pablo Spot'));
+  INSERT INTO inv_smoke (name, ok, detail) VALUES ('a claimed spot asked by someone else: a pending reclaim request',
+    (r->>'pending')::boolean AND r->>'kind' = 'reclaim' AND r->>'request_id' IS NOT NULL, r::text);
 END $$;
 
 DO $$
 DECLARE r jsonb;
 BEGIN
   r := public.get_league_by_code((SELECT v FROM inv_ctx WHERE k='code'));
-  INSERT INTO inv_smoke (name, ok, detail) VALUES ('get_league_by_code: invitees = unclaimed spots as {id,name}',
+  INSERT INTO inv_smoke (name, ok, detail) VALUES ('get_league_by_code: invitees = every spot as {id,name,claimed}',
     (SELECT array_agg(e->>'name' ORDER BY o) FROM jsonb_array_elements(r->'invitees') WITH ORDINALITY x(e, o))
-      = ARRAY['Archived Later','Nora Spot','Pedro Spot','Remove Me']
-    AND (SELECT bool_and((SELECT array_agg(k ORDER BY k) FROM jsonb_object_keys(e) k) = ARRAY['id','name'])
+      = ARRAY['Archived Later','Nora Spot','Pablo Spot','Pedro Spot','Remove Me']
+    AND (SELECT bool_and((SELECT array_agg(k ORDER BY k) FROM jsonb_object_keys(e) k) = ARRAY['claimed','id','name']
+                         AND (e->>'claimed')::boolean = (e->>'name' = 'Pablo Spot'))
            FROM jsonb_array_elements(r->'invitees') e),
     r->>'invitees');
 END $$;
 
 RESET ROLE;
+INSERT INTO inv_smoke (name, ok, detail)
+SELECT 'the reclaim request wrote no member row; the spot is still G''s',
+       NOT EXISTS (SELECT 1 FROM public.league_members WHERE user_id = 'c0000000-0000-4000-8000-000000000002')
+   AND (SELECT claimed_by FROM public.league_invitees
+         WHERE id = (SELECT v::uuid FROM inv_ctx WHERE k='inv:Pablo Spot')) = 'c0000000-0000-4000-8000-000000000001',
+       NULL;
 SELECT set_config('request.jwt.claims', '{"role":"anon"}', true);
 SET LOCAL ROLE anon;
 DO $$
 DECLARE r jsonb;
 BEGIN
   r := public.get_league_invite_preview((SELECT v FROM inv_ctx WHERE k='code'));
-  INSERT INTO inv_smoke (name, ok, detail) VALUES ('preview no longer lists the claimed spot',
-    NOT (r->'invitees') @> jsonb_build_array(jsonb_build_object('name', 'Pablo Spot'))
-      AND jsonb_array_length(r->'invitees') = 4, r->>'invitees');
+  INSERT INTO inv_smoke (name, ok, detail) VALUES ('preview lists the claimed spot, flagged claimed',
+    (r->'invitees') @> jsonb_build_array(jsonb_build_object('name', 'Pablo Spot', 'claimed', true))
+      AND jsonb_array_length(r->'invitees') = 5, r->>'invitees');
   INSERT INTO inv_smoke (name, ok, detail) VALUES ('get_league_invitee reports the spot claimed',
     (public.get_league_invitee((SELECT v FROM inv_ctx WHERE k='code'),
                                (SELECT v::uuid FROM inv_ctx WHERE k='inv:Pablo Spot'))->>'claimed')::boolean, NULL);
@@ -238,9 +273,16 @@ SELECT public.join_league((SELECT v FROM inv_ctx WHERE k='code'), NULL, 'Nora Sp
 SELECT set_config('request.jwt.claims', '{"sub":"c0000000-0000-4000-8000-00000000000b","role":"authenticated","is_anonymous":false}', true);
 SELECT public.join_league((SELECT v FROM inv_ctx WHERE k='code'), 20, NULL,
                           (SELECT v::uuid FROM inv_ctx WHERE k='inv:Pedro Spot'));
--- Q joins the old way (two positional arguments, no spot).
+-- Q joins the old way (two positional arguments, no spot). The league has
+-- spots, so since 20261126000001 that waits for an admin.
 SELECT set_config('request.jwt.claims', '{"sub":"c0000000-0000-4000-8000-00000000000c","role":"authenticated","is_anonymous":false}', true);
-SELECT public.join_league((SELECT v FROM inv_ctx WHERE k='code'), 15);
+DO $$
+DECLARE r jsonb;
+BEGIN
+  r := public.join_league((SELECT v FROM inv_ctx WHERE k='code'), 15);
+  INSERT INTO inv_smoke (name, ok, detail) VALUES ('join without a spot in a league with spots: a pending new request',
+    (r->>'pending')::boolean AND r->>'kind' = 'new' AND r->>'request_id' IS NOT NULL, r::text);
+END $$;
 
 RESET ROLE;
 INSERT INTO inv_smoke (name, ok, detail)
@@ -265,18 +307,22 @@ SELECT 'claim + different proposed handicap: admin value kept, set then proposed
  WHERE league_id = (SELECT v::uuid FROM inv_ctx WHERE k='league')
    AND user_id = 'c0000000-0000-4000-8000-00000000000b';
 INSERT INTO inv_smoke (name, ok, detail)
-SELECT 'join without a spot is unchanged: own handicap, one proposed event, no spot claimed',
-       (SELECT league_handicap FROM public.league_members
-         WHERE league_id = (SELECT v::uuid FROM inv_ctx WHERE k='league')
-           AND user_id = 'c0000000-0000-4000-8000-00000000000c') = 15.0
-   AND (SELECT count(*) FROM public.league_handicap_events
+SELECT 'join without a spot waits: no member row, no handicap event, the proposed handicap on the request',
+       NOT EXISTS (SELECT 1 FROM public.league_members
+                    WHERE league_id = (SELECT v::uuid FROM inv_ctx WHERE k='league')
+                      AND user_id = 'c0000000-0000-4000-8000-00000000000c')
+   AND NOT EXISTS (SELECT 1 FROM public.league_handicap_events
+                    WHERE league_id = (SELECT v::uuid FROM inv_ctx WHERE k='league')
+                      AND user_id = 'c0000000-0000-4000-8000-00000000000c')
+   AND (SELECT count(*) FROM public.league_join_requests
          WHERE league_id = (SELECT v::uuid FROM inv_ctx WHERE k='league')
            AND user_id = 'c0000000-0000-4000-8000-00000000000c'
-           AND reason = 'proposed' AND old IS NULL AND new = 15.0) = 1
+           AND kind = 'new' AND status = 'pending' AND proposed_handicap = 15.0) = 1
    AND NOT EXISTS (SELECT 1 FROM public.league_invitees WHERE claimed_by = 'c0000000-0000-4000-8000-00000000000c'),
        NULL;
 
--- 6) get_league_invitees: members only ------------------------------------------------------
+-- 6) get_league_invitees: members only (N is one) -----------------------------------------
+SELECT set_config('request.jwt.claims', '{"sub":"c0000000-0000-4000-8000-00000000000d","role":"authenticated","is_anonymous":false}', true);
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE v_names text[]; v_rem numeric;
@@ -306,8 +352,8 @@ EXCEPTION WHEN others THEN
   INSERT INTO inv_smoke (name, ok, detail) VALUES ('authenticated cannot read league_invitees directly', SQLSTATE = '42501', SQLERRM);
 END $$;
 
--- 7) remove_league_invitee: admin only, unclaimed only ---------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"c0000000-0000-4000-8000-00000000000c","role":"authenticated","is_anonymous":false}', true);
+-- 7) remove_league_invitee: admin only, unclaimed only (N is a member) ----------------------
+SELECT set_config('request.jwt.claims', '{"sub":"c0000000-0000-4000-8000-00000000000d","role":"authenticated","is_anonymous":false}', true);
 DO $$
 BEGIN
   PERFORM public.remove_league_invitee((SELECT v::uuid FROM inv_ctx WHERE k='league'),
@@ -347,7 +393,7 @@ EXCEPTION WHEN others THEN
     SQLERRM LIKE 'This league has been archived.%', SQLERRM);
 END $$;
 
-SELECT set_config('request.jwt.claims', '{"sub":"c0000000-0000-4000-8000-000000000002","role":"authenticated","is_anonymous":true}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"c0000000-0000-4000-8000-000000000002","role":"authenticated","is_anonymous":false}', true);
 DO $$
 BEGIN
   PERFORM public.join_league((SELECT v FROM inv_ctx WHERE k='code'), NULL, NULL,

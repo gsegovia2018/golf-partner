@@ -123,9 +123,8 @@ DECLARE r jsonb;
 BEGIN
   r := public.join_league((SELECT v FROM jg_ctx WHERE k='code'), NULL, NULL,
                           (SELECT v::uuid FROM jg_ctx WHERE k='inv:Pablo Spot'));
-  INSERT INTO jg_smoke (name, ok, detail) VALUES ('a free spot: member at once (pending false)',
-    (r->>'pending')::boolean = false AND public.league_is_member((r->>'league_id')::uuid, 'd2000000-0000-4000-8000-000000000003'),
-    r::text);
+  INSERT INTO jg_smoke (name, ok, detail) VALUES ('a free spot: answered at once (pending false)',
+    (r->>'pending')::boolean = false AND NOT r ? 'request_id', r::text);
 END $$;
 
 SELECT set_config('request.jwt.claims', '{"sub":"d2000000-0000-4000-8000-000000000006","role":"authenticated","is_anonymous":false}', true);
@@ -133,11 +132,20 @@ DO $$
 DECLARE r jsonb;
 BEGIN
   r := public.join_league((SELECT v FROM jg_ctx WHERE k='code2'), 14);
-  INSERT INTO jg_smoke (name, ok, detail) VALUES ('no spot, league without spots: member at once',
-    (r->>'pending')::boolean = false AND NOT r ? 'request_id'
-      AND public.league_is_member((SELECT v::uuid FROM jg_ctx WHERE k='league2'), 'd2000000-0000-4000-8000-000000000006'),
-    r::text);
+  INSERT INTO jg_smoke (name, ok, detail) VALUES ('no spot, league without spots: answered at once',
+    (r->>'pending')::boolean = false AND NOT r ? 'request_id', r::text);
 END $$;
+
+-- Membership is read as the table owner (league_is_member is internal).
+RESET ROLE;
+INSERT INTO jg_smoke (name, ok, detail)
+SELECT 'free spot and no-spot-league joins are active members now',
+       public.league_is_member((SELECT v::uuid FROM jg_ctx WHERE k='league'), 'd2000000-0000-4000-8000-000000000003')
+   AND public.league_is_member((SELECT v::uuid FROM jg_ctx WHERE k='league2'), 'd2000000-0000-4000-8000-000000000006')
+   AND (SELECT claimed_by FROM public.league_invitees
+         WHERE id = (SELECT v::uuid FROM jg_ctx WHERE k='inv:Pablo Spot')) = 'd2000000-0000-4000-8000-000000000003',
+       NULL;
+SET LOCAL ROLE authenticated;
 
 -- 4) A claimed spot becomes a reclaim request; no spot in a league with spots waits ------
 SELECT set_config('request.jwt.claims', '{"sub":"d2000000-0000-4000-8000-000000000004","role":"authenticated","is_anonymous":false}', true);

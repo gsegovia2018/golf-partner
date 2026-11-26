@@ -52,7 +52,7 @@ VALUES ('d1000000-0000-4000-8000-00000000000a', 'Ana Admin'),
        ('d1000000-0000-4000-8000-00000000000b', 'Xavi New')
 ON CONFLICT (user_id) DO UPDATE SET display_name = EXCLUDED.display_name;
 
--- 1) A creates a league (cap 28) with three spots; O, K, X claim theirs ----------------
+-- 1) A creates a league (cap 28) with three spots; O, K, X hold theirs -----------------
 SELECT set_config('request.jwt.claims', '{"sub":"d1000000-0000-4000-8000-00000000000a","role":"authenticated","is_anonymous":false}', true);
 SET LOCAL ROLE authenticated;
 DO $$
@@ -70,10 +70,17 @@ RESET ROLE;
 INSERT INTO jr_ctx SELECT 'inv:' || name, id::text FROM public.league_invitees
  WHERE league_id = (SELECT v::uuid FROM jr_ctx WHERE k='league');
 
+-- O is a guest who claimed Pablo Spot before guests were kept out of leagues
+-- (20261126000001): written as the rows that claim left behind, since
+-- join_league now refuses a guest. A guest is named after the spot.
+UPDATE public.profiles SET display_name = 'Pablo Spot'
+ WHERE user_id = 'd1000000-0000-4000-8000-000000000001';
+INSERT INTO public.league_members (league_id, user_id, role, league_handicap, joined_at)
+VALUES ((SELECT v::uuid FROM jr_ctx WHERE k='league'), 'd1000000-0000-4000-8000-000000000001', 'member', 18, now());
+UPDATE public.league_invitees SET claimed_by = 'd1000000-0000-4000-8000-000000000001', claimed_at = now()
+ WHERE id = (SELECT v::uuid FROM jr_ctx WHERE k='inv:Pablo Spot');
+
 SET LOCAL ROLE authenticated;
-SELECT set_config('request.jwt.claims', '{"sub":"d1000000-0000-4000-8000-000000000001","role":"authenticated","is_anonymous":true}', true);
-SELECT public.join_league((SELECT v FROM jr_ctx WHERE k='code'), NULL, NULL,
-                          (SELECT v::uuid FROM jr_ctx WHERE k='inv:Pablo Spot'));
 SELECT set_config('request.jwt.claims', '{"sub":"d1000000-0000-4000-8000-000000000007","role":"authenticated","is_anonymous":false}', true);
 SELECT public.join_league((SELECT v FROM jr_ctx WHERE k='code'), NULL, NULL,
                           (SELECT v::uuid FROM jr_ctx WHERE k='inv:Kiko Spot'));
