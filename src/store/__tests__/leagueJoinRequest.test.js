@@ -1,6 +1,6 @@
 import {
   JOIN_REQUEST_STATE, JOIN_REQUEST_EVENT, JOIN_REQUEST_KIND,
-  transition, joinRequestState, joinScreenState, rowToJoinRequest,
+  transition, joinRequestState, joinScreenState, rowToJoinRequest, leagueGate,
 } from '../leagueJoinRequest';
 
 const S = JOIN_REQUEST_STATE;
@@ -78,6 +78,34 @@ describe('leagueJoinRequest', () => {
     expect(joinScreenState({ request: { status: 'cancelled' } })).toBe('open');
     expect(joinScreenState({ request: { status: 'approved' } })).toBe('open');
     expect(joinScreenState({ isMember: false, request: null })).toBe('open');
+  });
+
+  describe('leagueGate', () => {
+    it('an account member views and starts cards', () => {
+      expect(leagueGate({ isMember: true })).toEqual({
+        canView: true, canStartCard: true, needsAccount: false, pending: false,
+      });
+    });
+    it('a guest member views but needs an account to start a card (D2)', () => {
+      expect(leagueGate({ isGuest: true, isMember: true })).toEqual({
+        canView: true, canStartCard: false, needsAccount: true, pending: false,
+      });
+    });
+    it('a pending requester reads the board and starts nothing (D5)', () => {
+      expect(leagueGate({ request: { status: 'pending' } })).toEqual({
+        canView: true, canStartCard: false, needsAccount: false, pending: true,
+      });
+    });
+    it('a member is never pending, whatever an old request says', () => {
+      expect(leagueGate({ isMember: true, request: { status: 'pending' } }).pending).toBe(false);
+    });
+    it('an outsider sees nothing; a guest outsider needs an account (D1)', () => {
+      expect(leagueGate()).toEqual({ canView: false, canStartCard: false, needsAccount: false, pending: false });
+      expect(leagueGate({ isGuest: true, request: { status: 'rejected' } })).toEqual({
+        canView: false, canStartCard: false, needsAccount: true, pending: false,
+      });
+      expect(leagueGate({ request: { status: 'cancelled' } }).canView).toBe(false);
+    });
   });
 
   it('rowToJoinRequest maps an admin row with the spot holder', () => {

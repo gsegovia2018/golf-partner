@@ -79,6 +79,23 @@ export function joinScreenState({ isMember = false, request = null } = {}) {
   return 'open';
 }
 
+// What a league screen may do (20261126000001: D1 accounts only, D2 a guest
+// member reads but starts no card, D5 a pending requester reads the board):
+//   canView      - the board can be shown (a member's, or the read-only
+//                  pending board while my request waits)
+//   canStartCard - announce / add a card of my own (an account member)
+//   needsAccount - a guest: saving the account unlocks joining or playing
+//   pending      - my join request waits for an admin
+export function leagueGate({ isGuest = false, isMember = false, request = null } = {}) {
+  const pending = !isMember && joinRequestState(request) === S.PENDING;
+  return {
+    canView: !!isMember || pending,
+    canStartCard: !!isMember && !isGuest,
+    needsAccount: !!isGuest,
+    pending,
+  };
+}
+
 const num = (v) => (v == null ? null : Number(v));
 
 // Row from get_league_join_requests (admins: pending only, so no status) or
