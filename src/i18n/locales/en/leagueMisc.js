@@ -185,4 +185,15 @@ export default {
   'league.membersMisc.newHcpA11y': 'New league handicap',
   'league.membersMisc.setHandicap': 'Set handicap',
   'league.membersMisc.openVoteBtn': 'Open a vote (needs {needed} of {total})',
+  // Join requests and guest members on the board (2026-11-26).
+  'league.home.requestSpot': '{name}\'s spot',
+  'league.home.requestNew': 'Joining the league',
+  'league.home.pendingChip': 'Pending',
+  'league.home.rejectedChip': 'Rejected',
+  'league.home.decides': '{name} decides.',
+  'league.home.decidesAdmin': 'The admin decides.',
+  'league.home.rejectedBy': '{name} · {date}',
+  'league.home.cancelRequest': 'Cancel request',
+  'league.home.pickSpot': 'Pick a spot',
+  'league.home.guestNoCards': 'Guests can\'t announce cards.',
 };

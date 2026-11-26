@@ -129,4 +129,17 @@ export default {
   'league.void.reason.notEighteen': 'Not 18 holes',
   'league.void.reason.notConfirmed': 'Not confirmed properly',
   'league.void.reason.other': 'Other',
+  // Join requests (2026-11-26).
+  'league.members.requests': 'REQUESTS · {count}',
+  'league.members.kindReclaim': 'Reclaim',
+  'league.members.kindNew': 'New',
+  'league.members.guestChip': 'Guest',
+  'league.members.holderLine': 'Held by "{account}"',
+  'league.members.moves': { one: 'Takes over {count} card and handicap {hcp}', other: 'Takes over {count} cards and handicap {hcp}' },
+  'league.members.movesNoHcp': { one: 'Takes over {count} card', other: 'Takes over {count} cards' },
+  'league.members.proposedHcp': 'Proposed handicap',
+  'league.members.approve': 'Approve',
+  'league.members.reject': 'Reject',
+  'league.members.reclaimDone': '{spot}\'s spot recovered',
+  'league.members.newDone': '{name} is in the league',
 };

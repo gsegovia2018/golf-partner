@@ -185,4 +185,15 @@ export default {
   'league.membersMisc.newHcpA11y': 'Nuevo hándicap de liga',
   'league.membersMisc.setHandicap': 'Fijar hándicap',
   'league.membersMisc.openVoteBtn': 'Abrir una votación (hacen falta {needed} de {total})',
+  // Join requests and guest members on the board (2026-11-26).
+  'league.home.requestSpot': 'Plaza de {name}',
+  'league.home.requestNew': 'Alta en la liga',
+  'league.home.pendingChip': 'Pendiente',
+  'league.home.rejectedChip': 'Rechazada',
+  'league.home.decides': 'Lo decide {name}.',
+  'league.home.decidesAdmin': 'Lo decide el admin.',
+  'league.home.rejectedBy': '{name} · {date}',
+  'league.home.cancelRequest': 'Cancelar solicitud',
+  'league.home.pickSpot': 'Elegir plaza',
+  'league.home.guestNoCards': 'Los invitados no anuncian tarjetas.',
 };
