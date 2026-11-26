@@ -1,0 +1,105 @@
+import {
+  JOIN_REQUEST_STATE, JOIN_REQUEST_EVENT, JOIN_REQUEST_KIND,
+  transition, joinRequestState, joinScreenState, rowToJoinRequest,
+} from '../leagueJoinRequest';
+
+const S = JOIN_REQUEST_STATE;
+const E = JOIN_REQUEST_EVENT;
+const ALL_STATES = Object.values(S);
+const ALL_EVENTS = Object.values(E);
+
+describe('leagueJoinRequest', () => {
+  it('states, events and kinds are frozen', () => {
+    expect(Object.isFrozen(S)).toBe(true);
+    expect(Object.isFrozen(E)).toBe(true);
+    expect(Object.isFrozen(JOIN_REQUEST_KIND)).toBe(true);
+    expect(ALL_STATES).toEqual(['none', 'pending', 'approved', 'rejected', 'cancelled']);
+    expect(ALL_EVENTS).toEqual(['request', 'approve', 'reject', 'cancel']);
+  });
+
+  describe('transition, move by move', () => {
+    it('none: request -> pending; approve / reject / cancel rejected', () => {
+      expect(transition(S.NONE, E.REQUEST)).toBe(S.PENDING);
+      expect(transition(S.NONE, E.APPROVE)).toBe(S.NONE);
+      expect(transition(S.NONE, E.REJECT)).toBe(S.NONE);
+      expect(transition(S.NONE, E.CANCEL)).toBe(S.NONE);
+    });
+
+    it('pending: request replaces it; approve / reject / cancel decide it', () => {
+      expect(transition(S.PENDING, E.REQUEST)).toBe(S.PENDING);
+      expect(transition(S.PENDING, E.APPROVE)).toBe(S.APPROVED);
+      expect(transition(S.PENDING, E.REJECT)).toBe(S.REJECTED);
+      expect(transition(S.PENDING, E.CANCEL)).toBe(S.CANCELLED);
+    });
+
+    it('approved: only a new request moves it (after leaving the league)', () => {
+      expect(transition(S.APPROVED, E.REQUEST)).toBe(S.PENDING);
+      expect(transition(S.APPROVED, E.APPROVE)).toBe(S.APPROVED);
+      expect(transition(S.APPROVED, E.REJECT)).toBe(S.APPROVED);
+      expect(transition(S.APPROVED, E.CANCEL)).toBe(S.APPROVED);
+    });
+
+    it('rejected: asking again -> pending; nothing else', () => {
+      expect(transition(S.REJECTED, E.REQUEST)).toBe(S.PENDING);
+      expect(transition(S.REJECTED, E.APPROVE)).toBe(S.REJECTED);
+      expect(transition(S.REJECTED, E.REJECT)).toBe(S.REJECTED);
+      expect(transition(S.REJECTED, E.CANCEL)).toBe(S.REJECTED);
+    });
+
+    it('cancelled: asking again -> pending; nothing else', () => {
+      expect(transition(S.CANCELLED, E.REQUEST)).toBe(S.PENDING);
+      expect(transition(S.CANCELLED, E.APPROVE)).toBe(S.CANCELLED);
+      expect(transition(S.CANCELLED, E.REJECT)).toBe(S.CANCELLED);
+      expect(transition(S.CANCELLED, E.CANCEL)).toBe(S.CANCELLED);
+    });
+
+    it('an unknown event or state returns the state unchanged', () => {
+      for (const s of ALL_STATES) expect(transition(s, 'leave')).toBe(s);
+      expect(transition('weird', E.REQUEST)).toBe('weird');
+      expect(transition(undefined, E.APPROVE)).toBe(undefined);
+    });
+  });
+
+  it('joinRequestState reads a row, none without one', () => {
+    expect(joinRequestState(null)).toBe(S.NONE);
+    expect(joinRequestState({})).toBe(S.NONE);
+    expect(joinRequestState({ status: 'gone' })).toBe(S.NONE);
+    for (const s of ['pending', 'approved', 'rejected', 'cancelled']) {
+      expect(joinRequestState({ status: s })).toBe(s);
+    }
+  });
+
+  it('joinScreenState: member wins; pending and rejected show; else open', () => {
+    expect(joinScreenState()).toBe('open');
+    expect(joinScreenState({ isMember: true, request: { status: 'pending' } })).toBe('member');
+    expect(joinScreenState({ isMember: true })).toBe('member');
+    expect(joinScreenState({ request: { status: 'pending' } })).toBe('pending');
+    expect(joinScreenState({ request: { status: 'rejected' } })).toBe('rejected');
+    expect(joinScreenState({ request: { status: 'cancelled' } })).toBe('open');
+    expect(joinScreenState({ request: { status: 'approved' } })).toBe('open');
+    expect(joinScreenState({ isMember: false, request: null })).toBe('open');
+  });
+
+  it('rowToJoinRequest maps an admin row with the spot holder', () => {
+    expect(rowToJoinRequest({
+      id: 'R1', kind: 'reclaim', user_id: 'u2', name: 'Pablo', proposed_handicap: null,
+      invitee_id: 'I1', spot_name: 'Pablo Spot', spot_handicap: '18.0', created_at: 't1',
+      holder_user_id: 'u1', holder_name: 'Pablo (old)', holder_cards: 2, holder_is_guest: true,
+    })).toEqual({
+      id: 'R1', kind: 'reclaim', status: 'pending', userId: 'u2', name: 'Pablo', proposedHandicap: null,
+      inviteeId: 'I1', spotName: 'Pablo Spot', spotHandicap: 18, createdAt: 't1', decidedAt: null,
+      holder: { userId: 'u1', name: 'Pablo (old)', cards: 2, isGuest: true },
+    });
+  });
+
+  it('rowToJoinRequest maps my own row (status, no holder), null for none', () => {
+    expect(rowToJoinRequest({
+      id: 'R2', kind: 'new', status: 'rejected', spot_name: null, created_at: 't1', decided_at: 't2',
+    })).toEqual({
+      id: 'R2', kind: 'new', status: 'rejected', userId: null, name: null, proposedHandicap: null,
+      inviteeId: null, spotName: null, spotHandicap: null, createdAt: 't1', decidedAt: 't2', holder: null,
+    });
+    expect(rowToJoinRequest({ id: 'R3', kind: 'new', proposed_handicap: '22.5' }).proposedHandicap).toBe(22.5);
+    expect(rowToJoinRequest(null)).toBeNull();
+  });
+});
