@@ -46,6 +46,11 @@ export default function useJoinRequestBoard(navigation, code) {
       setData(snapshot ? { ...snapshot, cards: [] } : null);
       setError(snapshot ? null : t('league.home.loadError'));
     } catch (e) {
+      // A server without request boards yet: back to joining as before.
+      if (e?.code === 'PGRST202') {
+        navigation.replace('JoinLeague', { code, pick: true });
+        return;
+      }
       if (mountedRef.current) setError(leagueErrorText(e) || t('league.home.loadError'));
     } finally {
       if (mountedRef.current) setLoading(false);

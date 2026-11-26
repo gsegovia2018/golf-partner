@@ -198,7 +198,8 @@ export default function LeagueBoardScreen({ navigation, route }) {
       ...monthRows(members, cardsByMonth, curKey, now, league.format).filter((r) => r.card).map((r) => r.member.userId),
       ...board.voided.map((r) => r.member.userId),
     ]);
-    const open = (member) => (canOpen.has(member.userId) ? () => openCard(curKey, member.userId) : undefined);
+    // The request board is read-only: no row opens a card (a non-member can't load one).
+    const open = (member) => (!requestCode && canOpen.has(member.userId) ? () => openCard(curKey, member.userId) : undefined);
     const detailOf = (card, ...parts) => {
       const text = [...parts, card.notAnnounced ? t('league.home.notAnnounced') : null].filter(Boolean).join(' · ');
       return text.charAt(0).toUpperCase() + text.slice(1);
@@ -246,7 +247,7 @@ export default function LeagueBoardScreen({ navigation, route }) {
           dl?.urgent ? 'warn' : playing ? 'accent' : 'grey',
           playing ? t('league.home.playingNow') : [t('league.home.announced'), dayLabel(r.card.teeTime), timeLabel(r.card.teeTime)].filter(Boolean).join(' '),
           r.card.course?.name);
-        return follow ? { ...row, onPress: follow } : row;
+        return follow && !requestCode ? { ...row, onPress: follow } : row;
       }),
       ...board.awaiting.map((r) => pending(r, t('league.home.chipApproval'), 'warn',
         r.card.course?.name, valueText(r.card), t('league.home.needsApproval'))),
@@ -321,7 +322,7 @@ export default function LeagueBoardScreen({ navigation, route }) {
           detail: rankNotes(r).map(tr).join(' · '),
           muted: !!r.unrated,
           isMe: r.userId === meId,
-          onPress: canOpen.has(r.userId) ? () => openCard(activeScope, r.userId) : undefined,
+          onPress: !requestCode && canOpen.has(r.userId) ? () => openCard(activeScope, r.userId) : undefined,
         })),
       },
       absent.length > 0 && {
@@ -451,7 +452,7 @@ export default function LeagueBoardScreen({ navigation, route }) {
           {locked ? (
             <TouchableOpacity
               style={s.primaryBtn}
-              onPress={() => navigation.navigate('Account')}
+              onPress={() => navigation.navigate('Account', { code: league.inviteCode ?? null })}
               activeOpacity={0.8}
               accessibilityRole="button"
             >

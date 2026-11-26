@@ -88,6 +88,21 @@ describe('LeagueBoardScreen for a join request', () => {
     expect(navigation.navigate).toHaveBeenCalledWith('JoinLeague', { code: 'CAPT1234', pick: true });
   });
 
+  test('read-only: no board row opens a card', async () => {
+    const d = new Date();
+    const month = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
+    getPendingLeagueBoard.mockResolvedValue({
+      ...PAYLOAD,
+      cards: [{ month, member: 'k1', status: 'confirmed', points: 36, to_par: null, course: 'Golf Uno' }],
+    });
+    store.getMyLeagueJoinRequest.mockResolvedValue({ id: 'R1', kind: 'new', status: 'pending', spotName: null });
+    const navigation = makeNav();
+    const { getAllByText } = render(wrap(<LeagueBoardScreen navigation={navigation} route={requestRoute} />));
+    await waitFor(() => getAllByText('Marta R.'));
+    for (const el of getAllByText('Marta R.')) fireEvent.press(el);
+    expect(navigation.navigate).not.toHaveBeenCalledWith('LeagueCard', expect.anything());
+  });
+
   test('approved meanwhile: the member board replaces it', async () => {
     store.getLeagueByCode.mockResolvedValue({ ...SUMMARY, isMember: true });
     store.getMyLeagueJoinRequest.mockResolvedValue({ id: 'R1', kind: 'new', status: 'approved' });
@@ -126,7 +141,7 @@ describe('LeagueBoardScreen for a guest member', () => {
     fireEvent.press(getByText('I already played it'));
     expect(navigation.navigate).not.toHaveBeenCalled();
     fireEvent.press(getByText('Save account'));
-    expect(navigation.navigate).toHaveBeenCalledWith('Account');
+    expect(navigation.navigate).toHaveBeenCalledWith('Account', { code: 'CAPT1234' });
   });
 
   test('an account member keeps the announce buttons; back from Account the notice shows', async () => {
