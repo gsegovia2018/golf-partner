@@ -609,11 +609,21 @@ export async function getLeagueInvitePreview(code) {
 }
 
 // One reserved spot with the handicap the admin set (anon-callable). null when
-// the spot is gone; `claimed` when someone joined as it meanwhile.
+// the spot is gone; `claimed` when an account holds it. A claimed spot also
+// carries what reclaiming it brings (20261126000001): the holder's league
+// handicap and card count, and when it was claimed (null on an older server).
 export async function getLeagueInvitee(code, inviteeId) {
   const i = await rpc('get_league_invitee', { p_code: code, p_invitee: inviteeId });
   if (!i) return null;
-  return { id: i.id, name: i.name, handicap: num(i.handicap), claimed: !!i.claimed };
+  return {
+    id: i.id,
+    name: i.name,
+    handicap: num(i.handicap),
+    claimed: !!i.claimed,
+    claimedAt: i.claimed_at ?? null,
+    holderHandicap: num(i.holder_handicap),
+    holderCards: i.holder_cards ?? null,
+  };
 }
 
 // Unclaimed spots of a league (members only), by name as the server sends.

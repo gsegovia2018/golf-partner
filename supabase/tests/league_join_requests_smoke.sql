@@ -247,13 +247,16 @@ BEGIN
     n = 6 AND r.kind = 'reclaim' AND r.user_id = 'd1000000-0000-4000-8000-000000000002'
       AND r.name = 'Pablo' AND r.spot_name = 'Pablo Spot' AND r.spot_handicap = 18.0
       AND r.holder_user_id = 'd1000000-0000-4000-8000-000000000001'
-      AND r.holder_name = 'Pablo Spot' AND r.holder_cards = 2 AND r.holder_is_guest,
-    concat_ws(' / ', n, r.kind, r.name, r.spot_name, r.spot_handicap, r.holder_name, r.holder_cards, r.holder_is_guest));
+      AND r.holder_name = 'Pablo Spot' AND r.holder_cards = 2 AND r.holder_is_guest
+      AND r.holder_handicap = 18.0,
+    concat_ws(' / ', n, r.kind, r.name, r.spot_name, r.spot_handicap, r.holder_name, r.holder_cards, r.holder_is_guest,
+              r.holder_handicap));
   SELECT * INTO r FROM public.get_league_join_requests((SELECT v::uuid FROM jr_ctx WHERE k='league')) q
    WHERE q.id = (SELECT v::uuid FROM jr_ctx WHERE k='req:R');
   INSERT INTO jr_smoke (name, ok, detail) VALUES ('a new request: profile name, proposed handicap, no spot or holder',
     r.kind = 'new' AND r.name = 'Rita Real' AND r.proposed_handicap = 40.0
-      AND r.invitee_id IS NULL AND r.holder_user_id IS NULL AND r.holder_cards IS NULL,
+      AND r.invitee_id IS NULL AND r.holder_user_id IS NULL AND r.holder_cards IS NULL
+      AND r.holder_handicap IS NULL,
     concat_ws(' / ', r.kind, r.name, r.proposed_handicap));
 END $$;
 
@@ -264,7 +267,8 @@ BEGIN
   r := public.get_my_league_join_request(lower((SELECT v FROM jr_ctx WHERE k='code')));
   INSERT INTO jr_smoke (name, ok, detail) VALUES ('get_my_league_join_request: my pending request',
     r->>'id' = (SELECT v FROM jr_ctx WHERE k='req:R') AND r->>'kind' = 'new' AND r->>'status' = 'pending'
-      AND r ? 'spot_name' AND r ? 'created_at' AND r ? 'decided_at', r::text);
+      AND r ? 'spot_name' AND r ? 'created_at' AND r ? 'decided_at'
+      AND r ? 'decided_by_name' AND r->>'decided_by_name' IS NULL, r::text);
   INSERT INTO jr_smoke (name, ok, detail) VALUES ('get_my_league_join_request: unknown code -> NULL',
     public.get_my_league_join_request('ZZZZZZZZ') IS NULL, NULL);
 END $$;
@@ -310,8 +314,8 @@ DO $$
 DECLARE r jsonb; v_hint text;
 BEGIN
   r := public.get_my_league_join_request((SELECT v FROM jr_ctx WHERE k='code'));
-  INSERT INTO jr_smoke (name, ok, detail) VALUES ('cancel: my request reads cancelled, decided_at set',
-    r->>'status' = 'cancelled' AND r->>'decided_at' IS NOT NULL, r::text);
+  INSERT INTO jr_smoke (name, ok, detail) VALUES ('cancel: my request reads cancelled, decided_at set, no decider name',
+    r->>'status' = 'cancelled' AND r->>'decided_at' IS NOT NULL AND r->>'decided_by_name' IS NULL, r::text);
   BEGIN
     PERFORM public.cancel_league_join_request((SELECT v::uuid FROM jr_ctx WHERE k='req:C'));
     INSERT INTO jr_smoke (name, ok, detail) VALUES ('cancelling twice is not_pending', false, 'no error');
@@ -334,6 +338,17 @@ BEGIN
   INSERT INTO jr_smoke (name, ok, detail) VALUES ('approve new returns approved with the capped handicap',
     r->>'status' = 'approved' AND (r->>'league_handicap')::numeric = 28, r::text);
 END $$;
+
+-- S reads the rejection with the deciding admin's name.
+SELECT set_config('request.jwt.claims', '{"sub":"d1000000-0000-4000-8000-000000000004","role":"authenticated","is_anonymous":false}', true);
+DO $$
+DECLARE r jsonb;
+BEGIN
+  r := public.get_my_league_join_request((SELECT v FROM jr_ctx WHERE k='code'));
+  INSERT INTO jr_smoke (name, ok, detail) VALUES ('get_my_league_join_request: rejected, with the admin''s name',
+    r->>'status' = 'rejected' AND r->>'decided_at' IS NOT NULL AND r->>'decided_by_name' = 'Ana Admin', r::text);
+END $$;
+SELECT set_config('request.jwt.claims', '{"sub":"d1000000-0000-4000-8000-00000000000a","role":"authenticated","is_anonymous":false}', true);
 
 DO $$
 DECLARE v_hint text;

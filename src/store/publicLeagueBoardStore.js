@@ -4,7 +4,8 @@ import { supabase } from '../lib/supabase';
 // leagueStore so the signed-out page never imports the member store. Only the
 // anon-granted RPC lives here (supabase/migrations/20261017000000_league_public_board.sql),
 // plus the same board for someone whose join request is waiting for an admin
-// (get_pending_league_board, 20261126000001): one payload builder serves both.
+// or was turned down (get_pending_league_board, 20261126000001): one payload
+// builder serves both.
 
 export class PublicBoardError extends Error {
   constructor(message, { offline = false, code = null } = {}) {
@@ -38,8 +39,8 @@ export async function getPublicLeagueBoard(token) {
 }
 
 // The same payload for the league of this invite code, read-only, while my
-// join request there waits for an admin (I am not on it). Throws
-// PublicBoardError with code '42501' when I have no pending request there.
+// latest join request there waits for an admin or was rejected (I am not on
+// it). Throws PublicBoardError with code '42501' otherwise.
 export async function getPendingLeagueBoard(code) {
   if (!code) return null;
   return boardRpc('get_pending_league_board', { p_code: code });

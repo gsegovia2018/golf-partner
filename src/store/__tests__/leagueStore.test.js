@@ -249,10 +249,15 @@ describe('RPC params', () => {
 
   test('getLeagueInvitee maps the spot, null when gone', async () => {
     ok({ id: 'I1', name: 'Javi Ortega', handicap: '18.4', claimed: false });
-    expect(await getLeagueInvitee('ABC', 'I1')).toEqual({ id: 'I1', name: 'Javi Ortega', handicap: 18.4, claimed: false });
+    expect(await getLeagueInvitee('ABC', 'I1')).toEqual({
+      id: 'I1', name: 'Javi Ortega', handicap: 18.4, claimed: false, claimedAt: null, holderHandicap: null, holderCards: null,
+    });
     expect(lastRpc()).toEqual(['get_league_invitee', { p_code: 'ABC', p_invitee: 'I1' }]);
     ok({ id: 'I1', name: 'Javi Ortega', handicap: null, claimed: true });
     expect(await getLeagueInvitee('ABC', 'I1')).toMatchObject({ handicap: null, claimed: true });
+    // A claimed spot: what reclaiming it brings.
+    ok({ id: 'I1', name: 'Javi Ortega', handicap: '18.0', claimed: true, claimed_at: 't1', holder_handicap: '14.2', holder_cards: 2 });
+    expect(await getLeagueInvitee('ABC', 'I1')).toMatchObject({ claimedAt: 't1', holderHandicap: 14.2, holderCards: 2 });
     ok(null);
     expect(await getLeagueInvitee('ABC', 'I1')).toBeNull();
   });
@@ -270,11 +275,13 @@ describe('RPC params', () => {
       id: 'R1', kind: 'reclaim', user_id: 'u2', name: 'Pablo', proposed_handicap: null,
       invitee_id: 'I1', spot_name: 'Pablo Spot', spot_handicap: '18.0', created_at: 't',
       holder_user_id: 'u1', holder_name: 'Pablo Old', holder_cards: 2, holder_is_guest: true,
+      holder_handicap: '14.2',
     }]);
     expect(await listLeagueJoinRequests('L1')).toEqual([{
       id: 'R1', kind: 'reclaim', status: 'pending', userId: 'u2', name: 'Pablo', proposedHandicap: null,
       inviteeId: 'I1', spotName: 'Pablo Spot', spotHandicap: 18, createdAt: 't', decidedAt: null,
-      holder: { userId: 'u1', name: 'Pablo Old', cards: 2, isGuest: true },
+      decidedByName: null,
+      holder: { userId: 'u1', name: 'Pablo Old', cards: 2, isGuest: true, handicap: 14.2 },
     }]);
     expect(lastRpc()).toEqual(['get_league_join_requests', { p_league: 'L1' }]);
     ok(null);
@@ -282,9 +289,11 @@ describe('RPC params', () => {
   });
 
   test('getMyLeagueJoinRequest maps my request, null when none', async () => {
-    ok({ id: 'R1', kind: 'new', status: 'rejected', spot_name: null, created_at: 't1', decided_at: 't2' });
+    ok({
+      id: 'R1', kind: 'new', status: 'rejected', spot_name: null, created_at: 't1', decided_at: 't2', decided_by_name: 'Ana',
+    });
     expect(await getMyLeagueJoinRequest('ABC')).toMatchObject({
-      id: 'R1', kind: 'new', status: 'rejected', spotName: null, createdAt: 't1', decidedAt: 't2', holder: null,
+      id: 'R1', kind: 'new', status: 'rejected', spotName: null, createdAt: 't1', decidedAt: 't2', decidedByName: 'Ana', holder: null,
     });
     expect(lastRpc()).toEqual(['get_my_league_join_request', { p_code: 'ABC' }]);
     ok(null);

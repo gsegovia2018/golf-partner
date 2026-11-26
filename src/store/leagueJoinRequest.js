@@ -80,27 +80,58 @@ export function joinScreenState({ isMember = false, request = null } = {}) {
 }
 
 // What a league screen may do (20261126000001: D1 accounts only, D2 a guest
-// member reads but starts no card, D5 a pending requester reads the board):
+// member reads but starts no card, D5 a requester reads the board):
 //   canView      - the board can be shown (a member's, or the read-only
-//                  pending board while my request waits)
+//                  request board while my request waits or after a no)
 //   canStartCard - announce / add a card of my own (an account member)
 //   needsAccount - a guest: saving the account unlocks joining or playing
 //   pending      - my join request waits for an admin
+//   rejected     - an admin turned my latest request down
 export function leagueGate({ isGuest = false, isMember = false, request = null } = {}) {
-  const pending = !isMember && joinRequestState(request) === S.PENDING;
+  const state = isMember ? S.NONE : joinRequestState(request);
+  const pending = state === S.PENDING;
+  const rejected = state === S.REJECTED;
   return {
-    canView: !!isMember || pending,
+    canView: !!isMember || pending || rejected,
     canStartCard: !!isMember && !isGuest,
     needsAccount: !!isGuest,
     pending,
+    rejected,
   };
+}
+
+// What the join button does for the spot picked (D-1, D-3):
+//   'join'    - in at once: a free reserved spot, or a league without spots
+//   'request' - an admin decides: a spot someone holds (a reclaim), or no
+//               spot in a league that has spots (a new player)
+// `spot` is the picked spot ({ claimed }) or null; `hasSpots` whether the
+// league lists any reserved spot, claimed or not.
+export function joinAction({ spot = null, hasSpots = false } = {}) {
+  if (spot) return spot.claimed ? 'request' : 'join';
+  return hasSpots ? 'request' : 'join';
+}
+
+// The spots as the pick lists show them: free ones first, then the claimed
+// ones (usually one or two), each group in the server's order.
+export function spotsForPicking(invitees) {
+  const list = invitees ?? [];
+  return [...list.filter((i) => !i.claimed), ...list.filter((i) => i.claimed)];
+}
+
+// What a request asks for, as a message descriptor: «Plaza de {name}» for a
+// reclaim, «Alta en la liga» for a new player.
+export function joinRequestTitle(request) {
+  return request?.kind === JOIN_REQUEST_KIND.RECLAIM && request?.spotName
+    ? { key: 'league.home.requestSpot', params: { name: request.spotName } }
+    : { key: 'league.home.requestNew' };
 }
 
 const num = (v) => (v == null ? null : Number(v));
 
 // Row from get_league_join_requests (admins: pending only, so no status) or
-// get_my_league_join_request (the requester's own, with status). snake_case
-// in, camelCase out. `holder` is the account holding a reclaimed spot now.
+// get_my_league_join_request (the requester's own, with status and, once
+// decided, the admin's name). snake_case in, camelCase out. `holder` is the
+// account holding a reclaimed spot now, with its league handicap.
 export function rowToJoinRequest(r) {
   if (!r) return null;
   return {
@@ -115,12 +146,14 @@ export function rowToJoinRequest(r) {
     spotHandicap: num(r.spot_handicap),
     createdAt: r.created_at ?? null,
     decidedAt: r.decided_at ?? null,
+    decidedByName: r.decided_by_name ?? null,
     holder: r.holder_user_id
       ? {
         userId: r.holder_user_id,
         name: r.holder_name ?? null,
         cards: r.holder_cards ?? 0,
         isGuest: !!r.holder_is_guest,
+        handicap: num(r.holder_handicap),
       }
       : null,
   };

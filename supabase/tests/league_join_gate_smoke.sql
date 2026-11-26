@@ -13,7 +13,7 @@
 -- Cast: A Ana Admin; two leagues by A: "Gate Spots" (spots "Pablo Spot" and
 -- "Free Spot") and "Gate Open" (no spots). G a guest, not a member; H a guest
 -- who is already a member of Gate Spots (from before the gate); O an account
--- that claims Pablo Spot; N an account reclaiming it; P an account joining
+-- that claims Pablo Spot; N an account reclaiming it (rejected); P an account joining
 -- Gate Spots without a spot (then taking Free Spot); Q an account joining
 -- Gate Open; R an account with no request.
 -- ============================================================================
@@ -201,6 +201,18 @@ BEGIN
       AND (SELECT bool_and((SELECT array_agg(k ORDER BY k) FROM jsonb_object_keys(e) k) = ARRAY['claimed','id','name'])
              FROM jsonb_array_elements(r->'invitees') e),
     r->>'invitees');
+  -- The reclaim step: a claimed spot carries its holder's league handicap,
+  -- card count (none yet) and claim date; a free spot carries none of them.
+  r := public.get_league_invitee((SELECT v FROM jg_ctx WHERE k='code'), (SELECT v::uuid FROM jg_ctx WHERE k='inv:Pablo Spot'));
+  INSERT INTO jg_smoke (name, ok, detail) VALUES ('spot read: a claimed spot shows the holder''s handicap, cards and date',
+    (r->>'claimed')::boolean AND (r->>'holder_handicap')::numeric = 18.0
+      AND (r->>'holder_cards')::int = 0 AND r->>'claimed_at' IS NOT NULL,
+    r::text);
+  r := public.get_league_invitee((SELECT v FROM jg_ctx WHERE k='code'), (SELECT v::uuid FROM jg_ctx WHERE k='inv:Free Spot'));
+  INSERT INTO jg_smoke (name, ok, detail) VALUES ('spot read: a free spot has no holder fields',
+    NOT (r->>'claimed')::boolean AND (r->>'handicap')::numeric = 20.0
+      AND NOT r ? 'holder_handicap' AND NOT r ? 'holder_cards' AND NOT r ? 'claimed_at',
+    r::text);
 END $$;
 
 RESET ROLE;
@@ -257,6 +269,20 @@ BEGIN
   INSERT INTO jg_smoke (name, ok, detail) VALUES ('pending board: refused to a member', false, 'no error');
 EXCEPTION WHEN others THEN
   INSERT INTO jg_smoke (name, ok, detail) VALUES ('pending board: refused to a member', SQLSTATE = '42501', SQLERRM);
+END $$;
+
+-- A rejected requester still reads the board; the admin turns N down first.
+SELECT set_config('request.jwt.claims', '{"sub":"d2000000-0000-4000-8000-00000000000a","role":"authenticated","is_anonymous":false}', true);
+SELECT public.decide_league_join_request((SELECT v::uuid FROM jg_ctx WHERE k='req:N'), false);
+SELECT set_config('request.jwt.claims', '{"sub":"d2000000-0000-4000-8000-000000000004","role":"authenticated","is_anonymous":false}', true);
+DO $$
+DECLARE r jsonb;
+BEGIN
+  r := public.get_pending_league_board((SELECT v FROM jg_ctx WHERE k='code'));
+  INSERT INTO jg_smoke (name, ok, detail) VALUES ('pending board: a rejected requester still reads it',
+    r #>> '{league,name}' = 'Gate Spots' AND jsonb_array_length(r->'members') = 3, r::text);
+EXCEPTION WHEN others THEN
+  INSERT INTO jg_smoke (name, ok, detail) VALUES ('pending board: a rejected requester still reads it', false, SQLSTATE || ' ' || SQLERRM);
 END $$;
 
 -- 7) D2: a guest member starts no card; an account does ---------------------------------------
@@ -330,6 +356,7 @@ SELECT 'grants: pending board for authenticated only; internals for nobody; publ
    AND NOT has_function_privilege('anon', 'public.league_invitee_list(uuid)', 'EXECUTE')
    AND has_function_privilege('anon', 'public.get_public_league_board(text)', 'EXECUTE')
    AND has_function_privilege('anon', 'public.get_league_invite_preview(text)', 'EXECUTE')
+   AND has_function_privilege('anon', 'public.get_league_invitee(text, uuid)', 'EXECUTE')
    AND NOT has_function_privilege('anon', 'public.join_league(text, numeric, text, uuid)', 'EXECUTE')
    AND has_function_privilege('authenticated', 'public.join_league(text, numeric, text, uuid)', 'EXECUTE'),
        NULL;

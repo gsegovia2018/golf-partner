@@ -38,6 +38,11 @@
 --    it. get_league_by_code also returns my_request (the caller's latest
 --    request: {id, kind, status, spot_name} or null). league_open_invitees is
 --    kept for any other caller; nothing in the migrations calls it any more.
+--    get_league_invitee (anon, body of 20261014000000) adds, for a claimed
+--    spot, what the reclaim step shows: claimed_at, the holder's league
+--    handicap (holder_handicap) and their card count in the league
+--    (holder_cards). Exposure: one spot's league handicap, a date and a count,
+--    asked by (code, spot id) together, for a spot the code already lists.
 --
 -- 3) D2: a BEFORE INSERT trigger on league_cards refuses a row for the caller
 --    themselves when the caller's JWT is anonymous ('account_required'). Every
@@ -49,7 +54,9 @@
 --    (league_move_spot_cards, the service role).
 --
 -- 4) D5: get_pending_league_board(code) — the public board's payload for a
---    signed-in user with a PENDING request in that league; 42501 otherwise.
+--    signed-in user whose latest request in that league is PENDING or
+--    REJECTED (the rejected requester still sees the league, read-only, with
+--    the answer in place of their card); 42501 otherwise.
 --    The public board's body moves into league_board_payload(league, salt);
 --    get_public_league_board keeps its checks and calls it with the token as
 --    the salt, so its output does not change.
@@ -325,6 +332,40 @@ BEGIN
 END;
 $$;
 
+-- One spot for the invite screens (anon). Body of 20261014000000 plus, for a
+-- claimed spot, the holder's league handicap, card count and claim date.
+CREATE OR REPLACE FUNCTION public.get_league_invitee(p_code text, p_invitee uuid)
+RETURNS jsonb
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_l public.leagues%ROWTYPE;
+  v_i public.league_invitees%ROWTYPE;
+BEGIN
+  SELECT * INTO v_l FROM public.leagues
+   WHERE invite_code = upper(btrim(COALESCE(p_code, '')));
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  SELECT * INTO v_i FROM public.league_invitees
+   WHERE id = p_invitee AND league_id = v_l.id;
+  IF NOT FOUND THEN RETURN NULL; END IF;
+
+  RETURN jsonb_build_object(
+    'id',       v_i.id,
+    'name',     v_i.name,
+    'handicap', LEAST(v_i.handicap, v_l.handicap_cap),
+    'claimed',  v_i.claimed_by IS NOT NULL)
+    || CASE WHEN v_i.claimed_by IS NULL THEN '{}'::jsonb ELSE jsonb_build_object(
+         'claimed_at',      v_i.claimed_at,
+         'holder_handicap', (SELECT m.league_handicap FROM public.league_members m
+                              WHERE m.league_id = v_l.id AND m.user_id = v_i.claimed_by),
+         'holder_cards',    (SELECT count(*)::int FROM public.league_cards c
+                              WHERE c.league_id = v_l.id AND c.user_id = v_i.claimed_by)) END;
+END;
+$$;
+
 -- 4) D2: a guest member starts no card of their own -----------------------------------
 
 CREATE OR REPLACE FUNCTION public.league_cards_account_guard()
@@ -444,7 +485,8 @@ BEGIN
 END;
 $$;
 
--- D5: the board, read-only, for someone waiting for an admin.
+-- D5: the board, read-only, for someone waiting for an admin, or whose
+-- latest request an admin turned down.
 CREATE OR REPLACE FUNCTION public.get_pending_league_board(p_code text)
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -461,8 +503,10 @@ BEGIN
   END IF;
   SELECT l.id INTO v_id FROM public.leagues l
    WHERE l.invite_code = upper(btrim(COALESCE(p_code, '')))
-     AND EXISTS (SELECT 1 FROM public.league_join_requests r
-                  WHERE r.league_id = l.id AND r.user_id = v_uid AND r.status = 'pending');
+     AND (SELECT r.status FROM public.league_join_requests r
+           WHERE r.league_id = l.id AND r.user_id = v_uid
+           ORDER BY r.created_at DESC, r.id DESC
+           LIMIT 1) IN ('pending', 'rejected');
   IF NOT FOUND THEN
     RAISE EXCEPTION 'You are not in this league.' USING ERRCODE = '42501';
   END IF;
@@ -471,8 +515,8 @@ END;
 $$;
 
 -- 6) Grants ------------------------------------------------------------------------------
--- CREATE OR REPLACE keeps the grants of join_league, the previews and the
--- public board; repeated here so a re-run leaves them as intended.
+-- CREATE OR REPLACE keeps the grants of join_league, the previews, the spot
+-- read and the public board; repeated here so a re-run leaves them as intended.
 
 REVOKE EXECUTE ON FUNCTION public.join_league(text, numeric, text, uuid) FROM PUBLIC, anon;
 GRANT  EXECUTE ON FUNCTION public.join_league(text, numeric, text, uuid) TO authenticated;
@@ -480,6 +524,8 @@ REVOKE EXECUTE ON FUNCTION public.get_league_by_code(text) FROM PUBLIC, anon;
 GRANT  EXECUTE ON FUNCTION public.get_league_by_code(text) TO authenticated;
 REVOKE EXECUTE ON FUNCTION public.get_league_invite_preview(text) FROM PUBLIC;
 GRANT  EXECUTE ON FUNCTION public.get_league_invite_preview(text) TO anon, authenticated;
+REVOKE EXECUTE ON FUNCTION public.get_league_invitee(text, uuid) FROM PUBLIC;
+GRANT  EXECUTE ON FUNCTION public.get_league_invitee(text, uuid) TO anon, authenticated;
 REVOKE EXECUTE ON FUNCTION public.get_public_league_board(text) FROM PUBLIC;
 GRANT  EXECUTE ON FUNCTION public.get_public_league_board(text) TO anon, authenticated;
 REVOKE EXECUTE ON FUNCTION public.get_pending_league_board(text) FROM PUBLIC, anon;

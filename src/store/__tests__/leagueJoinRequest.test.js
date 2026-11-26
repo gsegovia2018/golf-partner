@@ -1,6 +1,7 @@
 import {
   JOIN_REQUEST_STATE, JOIN_REQUEST_EVENT, JOIN_REQUEST_KIND,
-  transition, joinRequestState, joinScreenState, rowToJoinRequest, leagueGate,
+  transition, joinRequestState, joinScreenState, rowToJoinRequest, leagueGate, joinAction,
+  spotsForPicking, joinRequestTitle,
 } from '../leagueJoinRequest';
 
 const S = JOIN_REQUEST_STATE;
@@ -83,28 +84,64 @@ describe('leagueJoinRequest', () => {
   describe('leagueGate', () => {
     it('an account member views and starts cards', () => {
       expect(leagueGate({ isMember: true })).toEqual({
-        canView: true, canStartCard: true, needsAccount: false, pending: false,
+        canView: true, canStartCard: true, needsAccount: false, pending: false, rejected: false,
       });
     });
     it('a guest member views but needs an account to start a card (D2)', () => {
       expect(leagueGate({ isGuest: true, isMember: true })).toEqual({
-        canView: true, canStartCard: false, needsAccount: true, pending: false,
+        canView: true, canStartCard: false, needsAccount: true, pending: false, rejected: false,
       });
     });
     it('a pending requester reads the board and starts nothing (D5)', () => {
       expect(leagueGate({ request: { status: 'pending' } })).toEqual({
-        canView: true, canStartCard: false, needsAccount: false, pending: true,
+        canView: true, canStartCard: false, needsAccount: false, pending: true, rejected: false,
+      });
+    });
+    it('a rejected requester still reads the board, with the answer (D5)', () => {
+      expect(leagueGate({ request: { status: 'rejected' } })).toEqual({
+        canView: true, canStartCard: false, needsAccount: false, pending: false, rejected: true,
       });
     });
     it('a member is never pending, whatever an old request says', () => {
       expect(leagueGate({ isMember: true, request: { status: 'pending' } }).pending).toBe(false);
+      expect(leagueGate({ isMember: true, request: { status: 'rejected' } }).rejected).toBe(false);
     });
     it('an outsider sees nothing; a guest outsider needs an account (D1)', () => {
-      expect(leagueGate()).toEqual({ canView: false, canStartCard: false, needsAccount: false, pending: false });
-      expect(leagueGate({ isGuest: true, request: { status: 'rejected' } })).toEqual({
-        canView: false, canStartCard: false, needsAccount: true, pending: false,
+      expect(leagueGate()).toEqual({
+        canView: false, canStartCard: false, needsAccount: false, pending: false, rejected: false,
+      });
+      expect(leagueGate({ isGuest: true })).toEqual({
+        canView: false, canStartCard: false, needsAccount: true, pending: false, rejected: false,
       });
       expect(leagueGate({ request: { status: 'cancelled' } }).canView).toBe(false);
+      expect(leagueGate({ request: { status: 'approved' } }).canView).toBe(false);
+    });
+  });
+
+  it('spotsForPicking puts the claimed spots last, keeping each group in order', () => {
+    const list = [
+      { id: 'a', claimed: true }, { id: 'b' }, { id: 'c', claimed: true }, { id: 'd', claimed: false },
+    ];
+    expect(spotsForPicking(list).map((i) => i.id)).toEqual(['b', 'd', 'a', 'c']);
+    expect(spotsForPicking(null)).toEqual([]);
+  });
+
+  it('joinRequestTitle names the spot of a reclaim, else the plain join', () => {
+    expect(joinRequestTitle({ kind: 'reclaim', spotName: 'Pablo Serrano' }))
+      .toEqual({ key: 'league.home.requestSpot', params: { name: 'Pablo Serrano' } });
+    expect(joinRequestTitle({ kind: 'new', spotName: null })).toEqual({ key: 'league.home.requestNew' });
+    expect(joinRequestTitle(null)).toEqual({ key: 'league.home.requestNew' });
+  });
+
+  describe('joinAction', () => {
+    it('a free spot joins at once; a claimed one asks', () => {
+      expect(joinAction({ spot: { claimed: false }, hasSpots: true })).toBe('join');
+      expect(joinAction({ spot: { claimed: true }, hasSpots: true })).toBe('request');
+    });
+    it('no spot asks in a league with spots, joins in one without', () => {
+      expect(joinAction({ spot: null, hasSpots: true })).toBe('request');
+      expect(joinAction({ spot: null, hasSpots: false })).toBe('join');
+      expect(joinAction()).toBe('join');
     });
   });
 
@@ -113,19 +150,23 @@ describe('leagueJoinRequest', () => {
       id: 'R1', kind: 'reclaim', user_id: 'u2', name: 'Pablo', proposed_handicap: null,
       invitee_id: 'I1', spot_name: 'Pablo Spot', spot_handicap: '18.0', created_at: 't1',
       holder_user_id: 'u1', holder_name: 'Pablo (old)', holder_cards: 2, holder_is_guest: true,
+      holder_handicap: '14.2',
     })).toEqual({
       id: 'R1', kind: 'reclaim', status: 'pending', userId: 'u2', name: 'Pablo', proposedHandicap: null,
       inviteeId: 'I1', spotName: 'Pablo Spot', spotHandicap: 18, createdAt: 't1', decidedAt: null,
-      holder: { userId: 'u1', name: 'Pablo (old)', cards: 2, isGuest: true },
+      decidedByName: null,
+      holder: { userId: 'u1', name: 'Pablo (old)', cards: 2, isGuest: true, handicap: 14.2 },
     });
   });
 
   it('rowToJoinRequest maps my own row (status, no holder), null for none', () => {
     expect(rowToJoinRequest({
       id: 'R2', kind: 'new', status: 'rejected', spot_name: null, created_at: 't1', decided_at: 't2',
+      decided_by_name: 'Marta Ruiz',
     })).toEqual({
       id: 'R2', kind: 'new', status: 'rejected', userId: null, name: null, proposedHandicap: null,
-      inviteeId: null, spotName: null, spotHandicap: null, createdAt: 't1', decidedAt: 't2', holder: null,
+      inviteeId: null, spotName: null, spotHandicap: null, createdAt: 't1', decidedAt: 't2',
+      decidedByName: 'Marta Ruiz', holder: null,
     });
     expect(rowToJoinRequest({ id: 'R3', kind: 'new', proposed_handicap: '22.5' }).proposedHandicap).toBe(22.5);
     expect(rowToJoinRequest(null)).toBeNull();

@@ -27,8 +27,10 @@
 --    admin (league_join_requested).
 --
 -- 3) get_league_join_requests(league) — admins: the pending requests, and for
---    a reclaim who holds the spot now (name, cards in this league, guest or not).
---    get_my_league_join_request(code) — the caller's latest request there.
+--    a reclaim who holds the spot now (name, cards in this league, league
+--    handicap, guest or not).
+--    get_my_league_join_request(code) — the caller's latest request there,
+--    with the deciding admin's name once approved or rejected.
 --    cancel_league_join_request(id) — the requester withdraws a pending one.
 --
 -- 4) decide_league_join_request(id, approve, handicap) — admins. Reject marks
@@ -179,12 +181,15 @@ REVOKE EXECUTE ON FUNCTION public.league_open_join_request(uuid, uuid, text, uui
 -- 4) Reads ---------------------------------------------------------------------------
 
 -- Admins: the pending requests, oldest first. For a reclaim, who holds the
--- spot now and what they have in the league, so the admin sees what moves.
+-- spot now and what they have in the league (cards, league handicap), so the
+-- admin sees what moves. A changed column list needs the old function gone.
+DROP FUNCTION IF EXISTS public.get_league_join_requests(uuid);
 CREATE OR REPLACE FUNCTION public.get_league_join_requests(p_league uuid)
 RETURNS TABLE (
   id uuid, kind text, user_id uuid, name text, proposed_handicap numeric,
   invitee_id uuid, spot_name text, spot_handicap numeric, created_at timestamptz,
-  holder_user_id uuid, holder_name text, holder_cards int, holder_is_guest boolean
+  holder_user_id uuid, holder_name text, holder_cards int, holder_is_guest boolean,
+  holder_handicap numeric
 )
 LANGUAGE plpgsql
 STABLE
@@ -207,7 +212,9 @@ BEGIN
            (SELECT count(*)::int FROM public.league_cards c
              WHERE c.league_id = r.league_id AND c.user_id = i.claimed_by) END,
          CASE WHEN i.claimed_by IS NOT NULL THEN
-           (SELECT COALESCE(u.is_anonymous, false) FROM auth.users u WHERE u.id = i.claimed_by) END
+           (SELECT COALESCE(u.is_anonymous, false) FROM auth.users u WHERE u.id = i.claimed_by) END,
+         (SELECT hm.league_handicap::numeric FROM public.league_members hm
+           WHERE hm.league_id = r.league_id AND hm.user_id = i.claimed_by)
     FROM public.league_join_requests r
     JOIN public.leagues l ON l.id = r.league_id
     LEFT JOIN public.league_invitees i ON i.id = r.invitee_id
@@ -217,6 +224,7 @@ END;
 $$;
 
 -- The caller's latest request in the league of that invite code, or NULL.
+-- decided_by_name: the admin who approved or rejected it (null otherwise).
 CREATE OR REPLACE FUNCTION public.get_my_league_join_request(p_code text)
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -237,7 +245,9 @@ BEGIN
            'status',     r.status,
            'spot_name',  i.name,
            'created_at', r.created_at,
-           'decided_at', r.decided_at)
+           'decided_at', r.decided_at,
+           'decided_by_name', CASE WHEN r.status IN ('approved','rejected') AND r.decided_by IS NOT NULL
+                                   THEN public.league_user_name(r.decided_by) END)
     INTO v_r
     FROM public.leagues l
     JOIN public.league_join_requests r ON r.league_id = l.id AND r.user_id = v_uid
