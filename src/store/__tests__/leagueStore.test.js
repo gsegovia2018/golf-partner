@@ -180,7 +180,7 @@ describe('RPC params', () => {
     expect(await getLeagueByCode('abc')).toEqual({
       id: 'L1', name: 'Tour', seasonStart: '2026-01-01', seasonEnd: '2026-12-31',
       pointsTable: [500, 300], handicapCap: 30, entryFeeCents: 0, format: 'stableford', archived: false,
-      adminName: 'Marcos', memberCount: 7, proposedHandicap: 18, isMember: false, invitees: [],
+      adminName: 'Marcos', memberCount: 7, proposedHandicap: 18, isMember: false, invitees: [], myRequest: null,
     });
     expect(lastRpc()).toEqual(['get_league_by_code', { p_code: 'abc' }]);
     ok(null);
@@ -188,9 +188,33 @@ describe('RPC params', () => {
   });
 
   test('joinLeague', async () => {
-    ok({ league_id: 'L1' });
-    expect(await joinLeague('ABC', 20)).toEqual({ leagueId: 'L1' });
+    ok({ league_id: 'L1', pending: false });
+    expect(await joinLeague('ABC', 20)).toEqual({ leagueId: 'L1', pending: false, requestId: null, kind: null });
     expect(lastRpc()).toEqual(['join_league', { p_code: 'ABC', p_proposed_handicap: 20 }]);
+    // A server before 20261126000001 sends league_id only: joined.
+    ok({ league_id: 'L1' });
+    expect(await joinLeague('ABC', 20)).toMatchObject({ leagueId: 'L1', pending: false });
+  });
+
+  test('joinLeague can answer with a join request', async () => {
+    ok({ league_id: 'L1', pending: true, request_id: 'R1', kind: 'reclaim' });
+    expect(await joinLeague('ABC', null, null, 'I1'))
+      .toEqual({ leagueId: 'L1', pending: true, requestId: 'R1', kind: 'reclaim' });
+  });
+
+  test('the summary carries my latest join request and flags claimed spots', async () => {
+    ok({
+      id: 'L1', name: 'Tour',
+      invitees: [{ id: 'I1', name: 'Javi Ortega', claimed: true }, { id: 'I2', name: 'Pilar Sanz', claimed: false }],
+      my_request: { id: 'R1', kind: 'new', status: 'pending', spot_name: null },
+    });
+    const s = await getLeagueByCode('abc');
+    expect(s.invitees).toEqual([
+      { id: 'I1', name: 'Javi Ortega', claimed: true }, { id: 'I2', name: 'Pilar Sanz', claimed: false },
+    ]);
+    expect(s.myRequest).toEqual({ id: 'R1', kind: 'new', status: 'pending', spotName: null });
+    ok({ name: 'Tour', invitees: [{ id: 'I1', name: 'Javi Ortega', claimed: true }] });
+    expect((await getLeagueInvitePreview('abc')).invitees).toEqual([{ id: 'I1', name: 'Javi Ortega', claimed: true }]);
   });
 
   test('joinLeague sends p_invitee only when a spot was picked', async () => {
@@ -214,11 +238,11 @@ describe('RPC params', () => {
     ]);
   });
 
-  test('invitees ride along on the summary and the invite preview (id and name only)', async () => {
+  test('invitees ride along on the summary and the invite preview (id, name, claimed; no handicap)', async () => {
     ok({ id: 'L1', name: 'Tour', invitees: [{ id: 'I1', name: 'Javi Ortega', handicap: 18.4 }] });
-    expect((await getLeagueByCode('abc')).invitees).toEqual([{ id: 'I1', name: 'Javi Ortega' }]);
+    expect((await getLeagueByCode('abc')).invitees).toEqual([{ id: 'I1', name: 'Javi Ortega', claimed: false }]);
     ok({ name: 'Tour', invitees: [{ id: 'I1', name: 'Javi Ortega' }] });
-    expect((await getLeagueInvitePreview('abc')).invitees).toEqual([{ id: 'I1', name: 'Javi Ortega' }]);
+    expect((await getLeagueInvitePreview('abc')).invitees).toEqual([{ id: 'I1', name: 'Javi Ortega', claimed: false }]);
     ok({ name: 'Tour' });
     expect((await getLeagueInvitePreview('abc')).invitees).toEqual([]);
   });

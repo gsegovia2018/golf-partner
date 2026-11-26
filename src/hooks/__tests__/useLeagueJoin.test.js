@@ -48,6 +48,18 @@ test('prepare, email, then join; joined keeps the guard', async () => {
   expect(again).toEqual({ status: 'busy' });
 });
 
+test('a pending answer is "requested", not joined, and releases the guard', async () => {
+  joinLeague.mockResolvedValueOnce({ leagueId: 'L1', pending: true, requestId: 'R1', kind: 'reclaim' });
+  const { result } = renderHook(() => useLeagueJoin('CODE'));
+  let res;
+  await act(async () => { res = await result.current.join({ handicap: 12, extra: [null, 'I1'] }); });
+  expect(res).toEqual({ status: 'requested', leagueId: 'L1', requestId: 'R1', kind: 'reclaim' });
+  expect(result.current.isJoining()).toBe(false);
+  joinLeague.mockResolvedValueOnce({ leagueId: 'L1', pending: false, requestId: null, kind: null });
+  await act(async () => { res = await result.current.join({ handicap: 12 }); });
+  expect(res).toEqual({ status: 'joined', leagueId: 'L1' });
+});
+
 test('a second join while one runs is ignored', async () => {
   let finish;
   joinLeague.mockReturnValueOnce(new Promise((r) => { finish = r; }));

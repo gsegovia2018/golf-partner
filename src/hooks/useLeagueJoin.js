@@ -7,6 +7,8 @@ import { leagueErrorText } from '../lib/leagueErrorText';
 // (JoinLeagueLinkScreen) and the signed-in one (JoinLeagueScreen).
 //
 //   idle ──join──▶ joining ──▶ joined      (the guard stays held: the screen leaves)
+//                          ──▶ requested   (an admin decides: a join request was
+//                                           opened instead, back to idle)
 //                          ──▶ emailTaken  (back to idle)
 //                          ──▶ failed      (back to idle, retry allowed)
 //   joining ──join──▶ { status: 'busy' }   (ignored: a double tap, or a tap
@@ -52,7 +54,9 @@ export default function useLeagueJoin(code) {
         onEmailAttached?.();
       }
       const res = await joinLeague(code, handicap, ...extra);
-      outcome = { status: 'joined', leagueId: res?.leagueId ?? null };
+      outcome = res?.pending
+        ? { status: 'requested', leagueId: res.leagueId ?? null, requestId: res.requestId ?? null, kind: res.kind ?? null }
+        : { status: 'joined', leagueId: res?.leagueId ?? null };
       return outcome;
     } catch (error) {
       outcome = { status: 'failed', error, ...leagueJoinFailure(error) };

@@ -98,7 +98,7 @@ export default function JoinLeagueLinkScreen({ code }) {
   const cap = preview?.handicapCap ?? 30;
   const hcpValue = parseMemberHandicap(hcpText, cap);
   const { nameError, emailError } = guestIdentityErrors({ name, email });
-  const invitees = preview?.invitees ?? [];
+  const invitees = (preview?.invitees ?? []).filter((i) => !i.claimed);
   // A picked spot with a handicap needs no handicap field until they propose another.
   const onSpot = step === 'greet' && !!picked;
   const showHcpField = !onSpot || proposing || picked.handicap == null;

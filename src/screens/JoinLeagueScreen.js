@@ -85,7 +85,7 @@ export default function JoinLeagueScreen({ navigation, route }) {
         const start = summary.proposedHandicap ?? defaultMemberHandicap(profile?.handicap, cap);
         defaultHcpRef.current = start == null ? '' : String(start);
         setHcpText(defaultHcpRef.current);
-        setLeague(summary);
+        setLeague({ ...summary, invitees: (summary.invitees ?? []).filter((i) => !i.claimed) });
         setState('ready');
       } catch (e) {
         if (cancelled) return;

@@ -363,13 +363,19 @@ function summaryToCamel(s) {
     proposedHandicap: num(s.proposed_handicap),
     isMember: !!s.is_member,
     invitees: inviteesToCamel(s.invitees),
+    // My latest join request here (20261126000001), or null.
+    myRequest: s.my_request
+      ? { id: s.my_request.id, kind: s.my_request.kind, status: s.my_request.status, spotName: s.my_request.spot_name ?? null }
+      : null,
   };
 }
 
-// Unclaimed reserved spots as the invite screens see them: id and name only,
-// the handicap stays hidden until a spot is picked (getLeagueInvitee).
+// Reserved spots as the invite screens see them: id, name and whether someone
+// holds it already (20261126000001 lists claimed spots too; a server before it
+// sends open ones only, so a missing flag means open). The handicap stays
+// hidden until a spot is picked (getLeagueInvitee).
 function inviteesToCamel(list) {
-  return (list ?? []).map((i) => ({ id: i.id, name: i.name }));
+  return (list ?? []).map((i) => ({ id: i.id, name: i.name, claimed: !!i.claimed }));
 }
 
 // ---- cache (display only, while offline) ----------------------------------
@@ -654,15 +660,23 @@ export async function decideLeagueJoinRequest(requestId, approve, handicap = nul
   };
 }
 
-// Returns { leagueId }. `displayName` is required by the server for a guest
-// (anonymous) session and saved to the profile; omit it for a real account.
-// `inviteeId` claims a reserved spot the admin saved for this person.
+// Returns { leagueId, pending, requestId, kind }. `displayName` is saved to
+// the profile when it has no name. `inviteeId` claims a reserved spot the
+// admin saved for this person. Since 20261126000001 a guest who isn't a member
+// is refused (hint 'account_required'), and the server may answer with a join
+// request instead of a membership (`pending` true, `kind` 'new' | 'reclaim'):
+// a spot someone else holds, or no spot in a league that has spots.
 export async function joinLeague(code, proposedHandicap = null, displayName = null, inviteeId = null) {
   const args = { p_code: code, p_proposed_handicap: proposedHandicap };
   if (displayName) args.p_display_name = displayName;
   if (inviteeId) args.p_invitee = inviteeId;
   const d = await rpc('join_league', args);
-  return { leagueId: d.league_id };
+  return {
+    leagueId: d.league_id,
+    pending: d.pending === true,
+    requestId: d.request_id ?? null,
+    kind: d.kind ?? null,
+  };
 }
 
 // Admin; their own handicap only when no other admin exists (hint
