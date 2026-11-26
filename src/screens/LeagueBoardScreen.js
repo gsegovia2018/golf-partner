@@ -17,12 +17,16 @@ import LeagueShareSheet from '../components/league/LeagueShareSheet';
 import MonthClosingBanner from '../components/league/MonthClosingBanner';
 import CardSteps from '../components/league/CardSteps';
 import InitialsAvatar from '../components/league/InitialsAvatar';
+import JoinRequestCard from '../components/league/JoinRequestCard';
+import GuestAccountNotice from '../components/league/GuestAccountNotice';
 import { ghostSection, closeInfo } from '../components/league/graceText';
 import { useTheme } from '../theme/ThemeContext';
 import { semantic, onDeep } from '../theme/tokens';
 import { withAlpha } from '../theme/alpha';
 import { useAuth } from '../context/AuthContext';
 import { useLeague } from '../hooks/useLeague';
+import useJoinRequestBoard from '../hooks/useJoinRequestBoard';
+import { leagueGate } from '../store/leagueJoinRequest';
 import { useMinuteClock } from '../hooks/useMinuteClock';
 import { isMissed, needsApproval, deadlineInfo, isMonthClosed, monthClosesAt, postOpensLater } from '../store/leagueRules';
 import { LEAGUE_FINAL_ENABLED } from '../store/leagueFinal';
@@ -44,6 +48,12 @@ import { leagueRoundIndex } from '../store/leagueGameCards';
 
 // The league's home: my own card, then this month's board (or the season / a past month).
 // Cache first, then live; pull to refresh.
+//
+// Reached with { requestCode } instead of { leagueId } by someone whose join
+// request waits or was turned down (D-5): the same board, read-only, from the
+// public payload, with the request in the place of «Tu tarjeta» and no
+// settings, stats or share. A guest member (D-2 of the gate) sees «Guardar
+// cuenta» where the announce buttons were, the other two disabled.
 export default function LeagueBoardScreen({ navigation, route }) {
   const { theme } = useTheme();
   const { user } = useAuth();
@@ -51,8 +61,17 @@ export default function LeagueBoardScreen({ navigation, route }) {
   const tabBarScroll = useTabBarScroll();
   const tabBarClearance = useTabBarClearance();
   const meId = user?.id ?? null;
-  const leagueId = route?.params?.leagueId;
-  const { data, stale, loading, refreshing, error, reload, refresh } = useLeague(navigation, leagueId);
+  const requestCode = route?.params?.requestCode ?? null;
+  const asked = useJoinRequestBoard(navigation, requestCode);
+  const member = useLeague(navigation, requestCode ? null : route?.params?.leagueId);
+  const leagueId = requestCode ? asked.league?.id : route?.params?.leagueId;
+  const {
+    data, stale, loading, refreshing, error, reload, refresh,
+  } = requestCode ? asked : member;
+  const gate = leagueGate({ isGuest: !!user?.is_anonymous, isMember: !requestCode, request: asked.request });
+  // Back from Account with the account saved: a notice until tapped.
+  const savedAt = route?.params?.accountSaved ?? null;
+  const [savedSeen, setSavedSeen] = useState(null);
   const [scope, setScope] = useState(null); // null = this month (the season when archived)
   const [showAllSeason, setShowAllSeason] = useState(false);
   // The share sheet: null = closed; { mode: 'board' } follows the board's
@@ -80,7 +99,7 @@ export default function LeagueBoardScreen({ navigation, route }) {
       onBack={() => navigation.goBack()}
       title={title}
       numberOfLines={1}
-      right={(
+      right={requestCode ? null : (
         <>
           {!!view && (
             <IconButton
@@ -421,30 +440,50 @@ export default function LeagueBoardScreen({ navigation, route }) {
       );
     } else if (mine.kind === 'none') {
       headline = t('league.home.announceTitle', { month: monthWord(curKey) });
+      // A guest member reads the league but starts no card until the
+      // account is saved (the server refuses it: 'account_required').
+      const locked = !gate.canStartCard;
       body = (
         <>
-          <Text style={s.cardText}>{t('league.home.announceRule')}</Text>
-          <TouchableOpacity
-            style={s.primaryBtn}
-            // Setup preselects this league's "Counts for" switch, on.
-            onPress={() => navigation.navigate('Setup', { kind: 'game', leagueId })}
-            activeOpacity={0.8}
-          >
-            <Feather name="play" size={16} color={theme.text.inverse} style={{ marginRight: 8 }} />
-            <Text style={s.primaryText}>{t('league.home.playWithApp')}</Text>
-          </TouchableOpacity>
+          {locked
+            ? <GuestAccountNotice text={t('league.home.guestNoCards')} />
+            : <Text style={s.cardText}>{t('league.home.announceRule')}</Text>}
+          {locked ? (
+            <TouchableOpacity
+              style={s.primaryBtn}
+              onPress={() => navigation.navigate('Account')}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+            >
+              <Text style={s.primaryText}>{t('account.save')}</Text>
+            </TouchableOpacity>
+          ) : (
+            <TouchableOpacity
+              style={s.primaryBtn}
+              // Setup preselects this league's "Counts for" switch, on.
+              onPress={() => navigation.navigate('Setup', { kind: 'game', leagueId })}
+              activeOpacity={0.8}
+            >
+              <Feather name="play" size={16} color={theme.text.inverse} style={{ marginRight: 8 }} />
+              <Text style={s.primaryText}>{t('league.home.playWithApp')}</Text>
+            </TouchableOpacity>
+          )}
           <View style={s.btnRow}>
             <TouchableOpacity
-              style={s.splitBtn}
+              style={[s.splitBtn, locked && s.off]}
               onPress={() => navigation.navigate('LeagueAnnounce', { leagueId })}
+              disabled={locked}
               activeOpacity={0.7}
+              accessibilityState={{ disabled: locked }}
             >
               <Text style={s.secondaryText}>{t('league.home.playWithoutAppCta')}</Text>
             </TouchableOpacity>
             <TouchableOpacity
-              style={s.splitBtn}
+              style={[s.splitBtn, locked && s.off]}
               onPress={() => navigation.navigate('LeagueAddScore', { leagueId })}
+              disabled={locked}
               activeOpacity={0.7}
+              accessibilityState={{ disabled: locked }}
             >
               <Text style={s.secondaryText}>{t('league.home.addPlayed')}</Text>
             </TouchableOpacity>
@@ -651,6 +690,13 @@ export default function LeagueBoardScreen({ navigation, route }) {
           </View>
         )}
 
+        {!!savedAt && savedSeen !== savedAt && (
+          <TouchableOpacity style={s.notice} onPress={() => setSavedSeen(savedAt)} accessibilityRole="alert">
+            <Feather name="check-circle" size={16} color={theme.accent.primary} />
+            <Text style={s.noticeText}>{t('account.saved')}</Text>
+          </TouchableOpacity>
+        )}
+
         {!!grace && (
           <MonthClosingBanner
             grace={grace}
@@ -663,7 +709,7 @@ export default function LeagueBoardScreen({ navigation, route }) {
           />
         )}
 
-        {!!finalMonth && !grace && (
+        {!!finalMonth && !grace && !requestCode && (
           <View style={s.finalBanner}>
             <View style={s.finalHead}>
               <Feather name="award" size={18} color={theme.accent.primary} />
@@ -685,7 +731,17 @@ export default function LeagueBoardScreen({ navigation, route }) {
           </View>
         )}
 
-        {!archived && renderYourCard()}
+        {requestCode && asked.request && (
+          <JoinRequestCard
+            request={asked.request}
+            adminName={asked.league?.adminName}
+            onCancel={asked.cancel}
+            cancelBusy={asked.cancelBusy}
+            error={asked.cancelError}
+            onPickSpot={() => navigation.navigate('JoinLeague', { code: requestCode, pick: true })}
+          />
+        )}
+        {!archived && !requestCode && renderYourCard()}
 
         <LeaderboardCard
           title={boardTitle}
@@ -717,7 +773,7 @@ export default function LeagueBoardScreen({ navigation, route }) {
         )}
       </PullToRefresh>
       <LeagueShareSheet
-        visible={!!share}
+        visible={!!share && !requestCode}
         onClose={() => setShare(null)}
         leagueId={leagueId}
         snapshot={data}
@@ -795,6 +851,12 @@ function makeStyles(theme) {
       flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 14, borderWidth: 1,
       borderColor: theme.border.default, paddingVertical: 10, paddingHorizontal: 8,
     },
+    off: { opacity: 0.5 },
+    notice: {
+      flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: theme.accent.light,
+      borderRadius: 12, padding: 12, marginBottom: 14,
+    },
+    noticeText: { flex: 1, fontFamily: 'PlusJakartaSans-SemiBold', color: theme.text.primary, fontSize: 13, lineHeight: 18 },
 
     finalBanner: {
       backgroundColor: theme.bg.card, borderRadius: 16, borderWidth: 1, borderColor: theme.accent.primary,
