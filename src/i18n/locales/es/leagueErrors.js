@@ -117,6 +117,7 @@ export default {
   'league.error.friendsOnly': 'Solo puedes añadir amigos a una liga.',
   // Join requests.
   'league.error.alreadyInLeague': 'Ya estás en esta liga.',
+  'league.error.accountRequired': 'Para jugar en una liga necesitas una cuenta.',
   'league.error.playerAlreadyInLeague': '{name} ya está en esta liga.',
   'league.error.spotAlreadyYours': 'Esa plaza ya es tuya.',
   'league.error.requestDecided': 'Esa solicitud ya está decidida.',

@@ -118,6 +118,7 @@ export default {
   'league.error.friendsOnly': 'You can only add friends to a league.',
   // Join requests.
   'league.error.alreadyInLeague': 'You are already in this league.',
+  'league.error.accountRequired': 'You need an account to play in a league.',
   'league.error.playerAlreadyInLeague': '{name} is already in this league.',
   'league.error.spotAlreadyYours': 'That spot is already yours.',
   'league.error.requestDecided': 'That request has already been decided.',

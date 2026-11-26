@@ -99,6 +99,7 @@ const ENTRIES = [
   ['withdraw_closed', /^This card has been played, so it can't be withdrawn\. Only an admin can void it now\.$/, 'withdrawClosed'],
   // Join requests (20261126000000).
   ['already_member', /^You are already in this league\.$/, 'alreadyInLeague'],
+  ['account_required', /^You need an account to play in a league\.$/, 'accountRequired'],
   ['already_member', /^(.+) is already in this league\.$/, 'playerAlreadyInLeague', (m) => ({ name: m[1] })],
   ['own_spot', /^That spot is already yours\.$/, 'spotAlreadyYours'],
   ['not_pending', /^That request has already been decided\.$/, 'requestDecided'],
