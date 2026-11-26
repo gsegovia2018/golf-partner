@@ -35,7 +35,8 @@ import SetNewPasswordScreen from './src/screens/SetNewPasswordScreen';
 import JoinTournamentLinkScreen from './src/screens/JoinTournamentLinkScreen';
 import JoinLeagueLinkScreen from './src/screens/JoinLeagueLinkScreen';
 import { leagueCodeFromPath, leagueCodeFromUrl } from './src/lib/leagueInviteLink';
-import { useLeagueJoinHeld } from './src/lib/leagueJoinHandoff';
+import { useLeagueJoinHeld, useLeagueLoginCode, clearLeagueLogin } from './src/lib/leagueJoinHandoff';
+import { parseOAuthError } from './src/lib/oauth';
 import SharedBoardScreen from './src/screens/SharedBoardScreen';
 import MarkerCardScreen from './src/screens/MarkerCardScreen';
 import LeagueBoardPublicScreen from './src/screens/LeagueBoardPublicScreen';
@@ -98,7 +99,7 @@ import SwingCompareScreen from './src/screens/SwingCompareScreen';
 import SwingEditMarksScreen from './src/screens/SwingEditMarksScreen';
 import SwingSharedScreen from './src/screens/SwingSharedScreen';
 import { swingShareTokenFromPath, swingShareTokenFromUrl } from './src/store/swingShare';
-import { setAfterAuth, takeAfterAuth } from './src/lib/afterAuth';
+import { setAfterAuth, takeAfterAuth, afterAuthRoutes } from './src/lib/afterAuth';
 import { SWING_STRINGS } from './src/swing/strings';
 import ClubStatScreen from './src/screens/ClubStatScreen';
 import PlayersScreen from './src/screens/PlayersScreen';
@@ -308,6 +309,9 @@ function AppNavigator() {
   // guest, attaches the email and joins, so the new session does not unmount
   // it mid-flow (see leagueJoinHandoff).
   const leagueJoinHeld = useLeagueJoinHeld();
+  // A guest on «Cuenta» who chose «Iniciar sesión»: that league's invite
+  // screen opens on its log-in tab once signed out (leagueJoinHandoff).
+  const leagueLoginCode = useLeagueLoginCode();
 
   useEffect(() => {
     if (isJoinLink !== null && boardToken !== undefined && markerToken !== undefined
@@ -377,8 +381,14 @@ function AppNavigator() {
   // "needs onboarding" would show the username screen to established users.
   const isAnonUser = !!session?.user?.is_anonymous;
   const [onboarding, setOnboarding] = useState(null);
+  // The guest this run started as. A guest who saves the account («Cuenta»)
+  // stays the same user: no onboarding now, so the navigator (and the screen
+  // they saved from) stays put; it runs on a later start instead.
+  const guestIdRef = useRef(null);
   useEffect(() => {
+    if (userId && isAnonUser) guestIdRef.current = userId;
     if (!userId || isAnonUser) { setOnboarding(userId ? false : null); return undefined; }
+    if (guestIdRef.current === userId) { setOnboarding(false); return undefined; }
     let cancelled = false;
     // A profile this device already saw with a username has been through
     // onboarding: open the app on it instead of holding the splash for two
@@ -437,21 +447,28 @@ function AppNavigator() {
   }, [session, onboarding, pushTick]);
 
   // A new player who came from a shared swing ("Create account") lands on the Swing tab once
-  // signed in and past onboarding. The flag survives the web's Google redirect (afterAuth).
+  // signed in and past onboarding; one who came from a league invite lands on that league (with
+  // the spot picked), and Google linked on «Cuenta» returns where it started. The target survives
+  // the web's Google redirect (afterAuth). Not while the invite screen holds the gate mid-join.
   useEffect(() => {
-    if (!session || onboarding !== false) return undefined;
+    if (!session || onboarding !== false || leagueJoinHeld) return undefined;
+    clearLeagueLogin();
     let stop = false;
     takeAfterAuth().then((target) => {
-      if (target !== 'swing') return;
+      const web = typeof window !== 'undefined' && !!window.location?.href;
+      const oauthError = web && target?.linkFrom ? parseOAuthError(window.location.href) : null;
+      const routes = afterAuthRoutes(target, { oauthError });
+      if (!routes) return;
+      if (oauthError) window.history?.replaceState?.({}, '', window.location.origin + window.location.pathname);
       const go = (n) => {
         if (stop) return;
-        if (navigationRef.isReady()) navigationRef.reset({ index: 1, routes: [{ name: 'Main' }, { name: 'SwingHome' }] });
+        if (navigationRef.isReady()) navigationRef.reset({ index: routes.length - 1, routes });
         else if (n > 0) setTimeout(() => go(n - 1), 100);
       };
       go(30);
     });
     return () => { stop = true; };
-  }, [session, onboarding]);
+  }, [session, onboarding, leagueJoinHeld]);
 
   if (loading || isJoinLink === null || boardToken === undefined || markerToken === undefined
     || leagueCode === undefined || leagueBoardToken === undefined || swingToken === undefined) {
@@ -470,6 +487,7 @@ function AppNavigator() {
   if (leagueJoinHeld && leagueCode) return <JoinLeagueLinkScreen code={leagueCode} />;
 
   if (!session) {
+    if (leagueLoginCode) return <JoinLeagueLinkScreen code={leagueLoginCode} initialTab="account" />;
     // A logged-out scanner of a /join-tournament/<code> or /join/<token> link
     // gets the guest/login choice instead of the bare sign-up wall. Once a
     // session (anonymous or otherwise) is established, the Stack mounts and

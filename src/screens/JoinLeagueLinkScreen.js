@@ -9,6 +9,7 @@ import LeagueHero from '../components/league/LeagueHero';
 import { useT, tr, formatNumber, formatDate } from '../i18n';
 import { signOut } from '../lib/signOut';
 import { signUpForLeague } from '../lib/leagueSignUp';
+import { setAfterAuth } from '../lib/afterAuth';
 import { holdLeagueJoin, releaseLeagueJoin, markJustJoined } from '../lib/leagueJoinHandoff';
 import { getLeagueInvitePreview, getLeagueInvitee } from '../store/leagueStore';
 import { joinAction, spotsForPicking, joinRequestTitle } from '../store/leagueJoinRequest';
@@ -39,7 +40,11 @@ import AuthScreen from './AuthScreen';
 //
 // The "I'm new" path holds the auth gate (leagueJoinHandoff) so App.js keeps
 // this screen mounted after the new session appears, until the join lands.
-export default function JoinLeagueLinkScreen({ code }) {
+// A new account also stores this league (afterAuth), so once onboarding is
+// done the app opens it again: the board, the «Pendiente» request, or (after
+// Google) the join screen with the spot already picked. `initialTab`
+// 'account' opens on "I have an account" (a guest sent here to log in).
+export default function JoinLeagueLinkScreen({ code, initialTab = 'new' }) {
   const { theme } = useTheme();
   const s = makeStyles(theme);
   const t = useT();
@@ -59,7 +64,7 @@ export default function JoinLeagueLinkScreen({ code }) {
 
   const [preview, setPreview] = useState(null);
   const [state, setState] = useState('loading'); // loading | ready | notfound | error
-  const [tab, setTab] = useState('new');
+  const [tab, setTab] = useState(initialTab);
   const [showSignIn, setShowSignIn] = useState(false);
   const [attempt, setAttempt] = useState(0); // bumped to retry the preview
   const [step, setStep] = useState('pick'); // pick | greet | form (with invitees)
@@ -142,6 +147,7 @@ export default function JoinLeagueLinkScreen({ code }) {
       },
       prepare: async () => {
         if (stepsRef.current.account) return null;
+        await setAfterAuth({ screen: 'JoinLeague', params: { code } });
         const made = await signUpForLeague({ email, password, name });
         if (made !== 'session') return { stop: made };
         stepsRef.current.account = true;
@@ -176,6 +182,13 @@ export default function JoinLeagueLinkScreen({ code }) {
     // reuses it; without one there is nothing to hold.
     if (mountedRef.current) setError({ kind: 'other', text: res.text });
     if (!stepsRef.current.account) releaseHold();
+  }
+
+  // Google leaves this screen (web: the page; native: the session swaps in
+  // the navigator): the league and the picked spot are stored to land on.
+  async function continueWithGoogle() {
+    await setAfterAuth({ screen: 'JoinLeague', params: onSpot ? { code, spot: picked.id } : { code } });
+    signInWithProvider('google');
   }
 
   async function pickInvitee(invitee) {
@@ -342,7 +355,7 @@ export default function JoinLeagueLinkScreen({ code }) {
       onSubmit={handleJoin}
       busy={busy}
       disabled={archived}
-      onGoogle={() => signInWithProvider('google')}
+      onGoogle={continueWithGoogle}
       googleBusy={oauthLoading === 'google'}
     >
       {showHcpField && handicapField}

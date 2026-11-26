@@ -39,6 +39,9 @@ export default function JoinLeagueScreen({ navigation, route }) {
   const t = useT();
   const code = route?.params?.code ?? '';
   const pickAgain = !!route?.params?.pick;
+  // A spot picked on the invite link before a Google sign-in: chosen again here.
+  const carriedSpot = route?.params?.spot ?? null;
+  const carriedRef = useRef(false);
   const accountSaved = route?.params?.accountSaved ?? null;
   const authUser = useAuth()?.user ?? null;
   const isGuest = !!authUser?.is_anonymous;
@@ -99,6 +102,13 @@ export default function JoinLeagueScreen({ navigation, route }) {
     })();
     return () => { cancelled = true; };
   }, [code, navigation, attempt, pickAgain]);
+
+  useEffect(() => {
+    if (state !== 'ready' || !carriedSpot || carriedRef.current || league?.isMember) return;
+    carriedRef.current = true;
+    const found = (league?.invitees ?? []).find((i) => i.id === carriedSpot);
+    if (found) chooseSpot(found);
+  }, [state, carriedSpot, league]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Back from Account with the account saved: say so once.
   useEffect(() => { if (accountSaved) setSavedNotice(true); }, [accountSaved]);
@@ -339,7 +349,7 @@ export default function JoinLeagueScreen({ navigation, route }) {
                 <GuestAccountNotice text={t('league.join.guestNeedsAccount')} />
                 <TouchableOpacity
                   style={s.primaryBtn}
-                  onPress={() => navigation.navigate('Account')}
+                  onPress={() => navigation.navigate('Account', { code })}
                   activeOpacity={0.8}
                   accessibilityRole="button"
                 >

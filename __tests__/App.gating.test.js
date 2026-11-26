@@ -54,6 +54,7 @@ const mockRegisteredScreens = [];
 const mockNavRef = {
   isReady: () => mockRegisteredScreens.includes('Main'),
   navigate: jest.fn(),
+  reset: jest.fn(),
 };
 jest.mock('@react-navigation/native', () => ({
   NavigationContainer: (props) => {
@@ -492,5 +493,53 @@ describe('App: per-user setup is keyed on the user id', () => {
 
     expect(registerPushToken.mock.calls.length).toBe(pushCalls);
     expect(hydrateAppSettings.mock.calls.length).toBe(hydrateCalls);
+  });
+});
+
+// A league join that has to come back: a guest saving the account mid-run,
+// a new account landing on its league after onboarding, a guest sent to log in.
+describe('App: coming back to a league', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    Linking.addEventListener.mockReturnValue({ remove: jest.fn() });
+    mockRegisteredScreens.length = 0;
+  });
+
+  test('a guest who saves the account keeps the navigator: no onboarding mid-run', async () => {
+    mockProfileStore.loadProfile.mockResolvedValue({ username: null, displayName: 'Lucía' });
+    const utils = await renderAtUrl(null, { session: { user: { id: 'g1', is_anonymous: true } } });
+    mockAuth.session = { user: { id: 'g1', is_anonymous: false } };
+    await act(async () => { utils.rerender(React.createElement(App)); });
+    expect(utils.queryByTestId('screen-OnboardingScreen')).toBeNull();
+    expect(mockProfileStore.loadProfile).not.toHaveBeenCalled();
+    mockProfileStore.loadProfile.mockImplementation(() => Promise.resolve({ username: 'marcos' }));
+  });
+
+  test('a brand-new account still onboards', async () => {
+    mockProfileStore.loadProfile.mockResolvedValueOnce({ username: null, displayName: 'Ana' });
+    Linking.getInitialURL.mockResolvedValue(null);
+    Object.assign(mockAuth, { session: { user: { id: 'n1', is_anonymous: false } }, loading: false, passwordRecovery: false });
+    const utils = render(React.createElement(App));
+    await waitFor(() => expect(utils.getByTestId('screen-OnboardingScreen')).toBeTruthy());
+  });
+
+  test('a stored league target opens once signed in and past onboarding', async () => {
+    const { setAfterAuth } = require('../src/lib/afterAuth');
+    await setAfterAuth({ screen: 'JoinLeague', params: { code: 'MULL', spot: 'I1' } });
+    await renderAtUrl(null, { session: SESSION });
+    await waitFor(() => expect(mockNavRef.reset).toHaveBeenCalledWith({
+      index: 1, routes: [{ name: 'Main' }, { name: 'JoinLeague', params: { code: 'MULL', spot: 'I1' } }],
+    }));
+  });
+
+  test("a guest sent to log in gets that league's invite screen once signed out", async () => {
+    const handoff = require('../src/lib/leagueJoinHandoff');
+    handoff.requestLeagueLogin('mull-7q4');
+    try {
+      const { getByTestId } = await renderAtUrl(null);
+      expect(getByTestId('screen-JoinLeagueLinkScreen').props.children).toBe('MULL-7Q4');
+    } finally {
+      act(() => handoff.clearLeagueLogin());
+    }
   });
 });

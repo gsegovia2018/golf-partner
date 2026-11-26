@@ -1,5 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { setAfterAuth, takeAfterAuth, AFTER_AUTH_TTL_MS } from '../afterAuth';
+import {
+  setAfterAuth, takeAfterAuth, afterAuthRoutes, AFTER_AUTH_TTL_MS,
+} from '../afterAuth';
 
 beforeEach(() => AsyncStorage.clear());
 
@@ -20,5 +22,25 @@ describe('afterAuth', () => {
     expect(await takeAfterAuth()).toBeNull();
     await AsyncStorage.setItem('golf_after_auth.v1', '{oops');
     expect(await takeAfterAuth()).toBeNull();
+  });
+});
+
+describe('afterAuthRoutes', () => {
+  test('swing, a screen, nothing', () => {
+    expect(afterAuthRoutes('swing')).toEqual([{ name: 'Main' }, { name: 'SwingHome' }]);
+    expect(afterAuthRoutes({ screen: 'JoinLeague', params: { code: 'C', spot: 'I1' } }))
+      .toEqual([{ name: 'Main' }, { name: 'JoinLeague', params: { code: 'C', spot: 'I1' } }]);
+    expect(afterAuthRoutes(null)).toBeNull();
+    expect(afterAuthRoutes({})).toBeNull();
+  });
+
+  test('a Google link from «Cuenta»: back saved, or back to «Cuenta» with the error', () => {
+    const target = { screen: 'LeagueBoard', params: { leagueId: 'L1' }, linkFrom: 'account', code: 'C' };
+    expect(afterAuthRoutes(target, { now: 5 }))
+      .toEqual([{ name: 'Main' }, { name: 'LeagueBoard', params: { leagueId: 'L1', accountSaved: 5 } }]);
+    expect(afterAuthRoutes(target, { oauthError: 'identity_already_exists' })).toEqual([
+      { name: 'Main' }, { name: 'LeagueBoard', params: { leagueId: 'L1' } },
+      { name: 'Account', params: { code: 'C', linkError: 'identity_already_exists' } },
+    ]);
   });
 });

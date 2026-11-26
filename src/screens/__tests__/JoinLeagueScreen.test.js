@@ -143,7 +143,7 @@ describe('JoinLeagueScreen', () => {
       expect(queryByText('Join')).toBeNull();
       expect(queryByLabelText('Name')).toBeNull();
       fireEvent.press(getByText('Save account'));
-      expect(navigation.navigate).toHaveBeenCalledWith('Account');
+      expect(navigation.navigate).toHaveBeenCalledWith('Account', { code: 'MULL-7Q4' });
       expect(store.joinLeague).not.toHaveBeenCalled();
     });
 
@@ -206,6 +206,16 @@ describe('JoinLeagueScreen', () => {
       fireEvent.press(getByText('Send request'));
       await waitFor(() => expect(store.joinLeague).toHaveBeenCalledWith('MULL-7Q4', null, null, 'I3'));
       expect(navigation.replace).toHaveBeenCalledWith('LeagueBoard', { requestCode: 'MULL-7Q4', name: 'El Club del Mulligan' });
+    });
+
+    test('a spot carried across a Google sign-in is chosen again', async () => {
+      store.getLeagueInvitee.mockResolvedValue({ id: 'I1', name: 'Lucía Ortega', handicap: 22, claimed: false });
+      const { getByText, getByLabelText } = render(wrap(
+        <JoinLeagueScreen navigation={navigation} route={{ params: { code: 'MULL-7Q4', spot: 'I1' } }} />,
+      ));
+      await waitFor(() => expect(store.getLeagueInvitee).toHaveBeenCalledWith('MULL-7Q4', 'I1'));
+      await waitFor(() => expect(getByLabelText('Lucía Ortega').props.accessibilityState.selected).toBe(true));
+      expect(getByText('Join')).toBeTruthy();
     });
 
     test('a pending or rejected request opens the request board; pick: true stays to pick again', async () => {

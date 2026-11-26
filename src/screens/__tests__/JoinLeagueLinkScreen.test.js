@@ -28,6 +28,7 @@ const store = require('../../store/leagueStore');
 const { signUpForLeague } = require('../../lib/leagueSignUp');
 const { supabase } = require('../../lib/supabase');
 const handoff = require('../../lib/leagueJoinHandoff');
+const { takeAfterAuth } = require('../../lib/afterAuth');
 
 const PREVIEW = {
   name: 'El Club del Mulligan', adminFirstName: 'Javi', memberCount: 7,
@@ -199,11 +200,26 @@ describe('JoinLeagueLinkScreen', () => {
     expect(handoff.isLeagueJoinHeld()).toBe(false);
   });
 
-  test('Continue with Google starts the Google sign-in', async () => {
+  test('Continue with Google stores the league to land on, then starts the Google sign-in', async () => {
     const utils = renderScreen();
     await waitFor(() => utils.getByText('Continue with Google'));
     fireEvent.press(utils.getByText('Continue with Google'));
-    expect(mockGoogle).toHaveBeenCalledWith('google');
+    await waitFor(() => expect(mockGoogle).toHaveBeenCalledWith('google'));
+    expect(await takeAfterAuth()).toEqual({ screen: 'JoinLeague', params: { code: 'MULL7Q4K' } });
+  });
+
+  test('a new account stores the league before signing up, so onboarding comes back to it', async () => {
+    const utils = renderScreen();
+    await waitFor(() => utils.getByText('Join'));
+    await fillForm(utils);
+    fireEvent.press(utils.getByText('Join'));
+    await waitFor(() => expect(store.joinLeague).toHaveBeenCalled());
+    expect(await takeAfterAuth()).toEqual({ screen: 'JoinLeague', params: { code: 'MULL7Q4K' } });
+  });
+
+  test('initialTab "account" opens on the log-in form', async () => {
+    const utils = render(wrap(<JoinLeagueLinkScreen code="MULL7Q4K" initialTab="account" />));
+    await waitFor(() => utils.getByText('AuthForm:signin'));
   });
 
   test('an archived league cannot be joined', async () => {
@@ -313,6 +329,17 @@ describe('JoinLeagueLinkScreen', () => {
       fireEvent.press(utils.getByText('Send request'));
       await waitFor(() => utils.getByText('Joining the league'));
       expect(store.joinLeague).toHaveBeenCalledWith('MULL7Q4K', 18.4, 'Lucía Pérez');
+    });
+
+    test('Google after picking a spot carries the spot across the sign-in', async () => {
+      store.getLeagueInvitee.mockResolvedValue({ id: 'I1', name: 'Javi Ortega', handicap: 18.4, claimed: false });
+      const utils = renderScreen();
+      await waitFor(() => utils.getByText('Javi Ortega'));
+      fireEvent.press(utils.getByText('Javi Ortega'));
+      await waitFor(() => utils.getByText('Hi Javi, your spot is ready'));
+      fireEvent.press(utils.getByText('Continue with Google'));
+      await waitFor(() => expect(mockGoogle).toHaveBeenCalled());
+      expect(await takeAfterAuth()).toEqual({ screen: 'JoinLeague', params: { code: 'MULL7Q4K', spot: 'I1' } });
     });
 
     test('a spot removed meanwhile drops from the list', async () => {
