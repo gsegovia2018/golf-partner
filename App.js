@@ -47,6 +47,7 @@ import LeagueCreateScreen from './src/screens/LeagueCreateScreen';
 import LeagueBoardScreen from './src/screens/LeagueBoardScreen';
 import LeagueStatsScreen from './src/screens/LeagueStatsScreen';
 import LeagueMembersScreen from './src/screens/LeagueMembersScreen';
+import AccountScreen from './src/screens/AccountScreen';
 import LeagueSettingsScreen from './src/screens/LeagueSettingsScreen';
 import LeagueFinalScreen from './src/screens/LeagueFinalScreen';
 import LeagueValidateScreen from './src/screens/LeagueValidateScreen';
@@ -546,6 +547,7 @@ function AppNavigator() {
         <Stack.Screen name="LeagueBoard" component={LeagueBoardScreen} />{/* reached with { leagueId } */}
         <Stack.Screen name="LeagueStats" component={LeagueStatsScreen} />{/* honours, leaders, season grid, rivals — { leagueId } */}
         <Stack.Screen name="LeagueMembers" component={LeagueMembersScreen} />
+        <Stack.Screen name="Account" component={AccountScreen} />{/* a guest saves the account (same user): from JoinLeague and LeagueBoard, back with { accountSaved } */}
         <Stack.Screen name="LeagueSettings" component={LeagueSettingsScreen} />
         <Stack.Screen name="LeagueFinal" component={LeagueFinalScreen} />{/* admin: extra strokes per place, then Setup — { leagueId } */}
         <Stack.Screen name="LeagueValidate" component={LeagueValidateScreen} />{/* after Finish of a league round: { leagueId, cardId, tournamentId, roundId } */}
