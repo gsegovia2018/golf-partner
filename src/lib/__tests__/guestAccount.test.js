@@ -2,7 +2,7 @@ import { Platform } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
 import * as Linking from 'expo-linking';
 import {
-  attachEmailToGuest, isEmailTakenError, isEmailThrottledError,
+  isEmailTakenError, isEmailThrottledError,
   saveGuestWithPassword, linkGuestToGoogle, isIdentityTakenError,
 } from '../guestAccount';
 import { supabase } from '../supabase';
@@ -26,25 +26,14 @@ afterEach(() => { Platform.OS = realOS; });
 describe('guestAccount', () => {
   beforeEach(() => { jest.clearAllMocks(); resetOAuthCodes(); });
 
-  test('attaches the trimmed email and the name as metadata', async () => {
-    supabase.auth.updateUser.mockResolvedValue({ data: {}, error: null });
-    await expect(attachEmailToGuest({ email: ' lucia@example.com ', name: ' Lucía ' })).resolves.toBe('sent');
-    expect(supabase.auth.updateUser).toHaveBeenCalledWith({
-      email: 'lucia@example.com', data: { full_name: 'Lucía', display_name: 'Lucía' },
-    });
+  test('rate-limited errors are recognisable', () => {
+    expect(isEmailThrottledError({ code: 'over_email_send_rate_limit', status: 429, message: 'email rate limit exceeded' })).toBe(true);
+    expect(isEmailThrottledError({ message: 'email rate limit exceeded' })).toBe(true);
+    expect(isEmailThrottledError(null)).toBe(false);
   });
 
-  test('a rate-limited confirmation email resolves "throttled" instead of failing', async () => {
-    supabase.auth.updateUser.mockResolvedValue({
-      error: { code: 'over_email_send_rate_limit', status: 429, message: 'email rate limit exceeded' },
-    });
-    await expect(attachEmailToGuest({ email: 'a@b.co', name: 'A' })).resolves.toBe('throttled');
-  });
-
-  test('any other error is thrown, and an existing email is recognisable', async () => {
+  test('an existing email is recognisable', () => {
     const err = { code: 'email_exists', status: 422, message: 'A user with this email address has already been registered' };
-    supabase.auth.updateUser.mockResolvedValue({ error: err });
-    await expect(attachEmailToGuest({ email: 'a@b.co', name: 'A' })).rejects.toBe(err);
     expect(isEmailTakenError(err)).toBe(true);
     expect(isEmailTakenError({ message: 'A user with this email address has already been registered' })).toBe(true);
     expect(isEmailTakenError({ code: 'validation_failed', message: 'bad email' })).toBe(false);
@@ -78,6 +67,12 @@ describe('saveGuestWithPassword', () => {
     const taken = { code: 'email_exists', status: 422, message: 'already been registered' };
     supabase.auth.updateUser.mockResolvedValueOnce({ data: {}, error: taken });
     await expect(saveGuestWithPassword({ email: 'a@b.co', password: 'secret1' })).rejects.toBe(taken);
+  });
+
+  test('without a name the metadata is left alone', async () => {
+    supabase.auth.updateUser.mockResolvedValue({ data: { user: { id: 'u1', is_anonymous: true } }, error: null });
+    await saveGuestWithPassword({ email: 'ana@b.co', password: 'secret1' });
+    expect(supabase.auth.updateUser).toHaveBeenCalledWith({ email: 'ana@b.co', password: 'secret1' });
   });
 });
 

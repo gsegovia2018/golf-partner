@@ -9,7 +9,6 @@ import { claimOAuthCode } from './oauthCodes';
 
 // Turning a guest (anonymous) session into a keepable account, keeping the
 // SAME user id (and with it every game, swing and league row the guest has):
-//   - attachEmailToGuest: email only; confirming the link makes it permanent.
 //   - saveGuestWithPassword: email + password in one updateUser call. Supabase
 //     Auth stores the password at once and sends the email-change link; the
 //     user stops being anonymous when the email is confirmed, or at once when
@@ -34,21 +33,6 @@ export function isEmailThrottledError(error) {
   return /rate limit/i.test(String(error.message ?? ''));
 }
 
-// Attach `email` (and the name, as user metadata) to the current guest.
-// Resolves 'sent', or 'throttled' when the confirmation email could not be
-// sent right now (the guest can still join; the email is not attached).
-// Throws the AuthError otherwise — check it with isEmailTakenError().
-export async function attachEmailToGuest({ email, name }) {
-  const fullName = String(name ?? '').trim();
-  const { error } = await supabase.auth.updateUser({
-    email: String(email ?? '').trim(),
-    data: { full_name: fullName, display_name: fullName },
-  });
-  if (!error) return 'sent';
-  if (isEmailThrottledError(error)) return 'throttled';
-  throw error;
-}
-
 // Save the current guest with an email and a password (D2, D3). Resolves:
 //   'saved'        - the user is permanent now (the project auto-confirms
 //                    emails); the session is refreshed so its JWT says so
@@ -56,13 +40,14 @@ export async function attachEmailToGuest({ email, name }) {
 //                    the user stays a guest until they open it
 //   'throttled'    - the email could not be sent right now; nothing changed
 // Throws the AuthError otherwise (isEmailTakenError for an address in use,
-// 'weak_password' under the project's minimum length).
+// 'weak_password' under the project's minimum length). Without a `name` the
+// user's metadata is left as it is.
 export async function saveGuestWithPassword({ email, password, name }) {
   const fullName = String(name ?? '').trim();
   const { data, error } = await supabase.auth.updateUser({
     email: String(email ?? '').trim(),
     password: String(password ?? ''),
-    data: { full_name: fullName, display_name: fullName },
+    ...(fullName ? { data: { full_name: fullName, display_name: fullName } } : {}),
   });
   if (error) {
     if (isEmailThrottledError(error)) return 'throttled';
