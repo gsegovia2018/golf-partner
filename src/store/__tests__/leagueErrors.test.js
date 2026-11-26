@@ -109,6 +109,20 @@ describe('leagueErrorDescriptor', () => {
       .toBe('Es tu tarjeta de octubre, pero la fecha es de noviembre. Revisa la fecha.');
   });
 
+  test('join request refusals read their parameters', async () => {
+    const conflict = 'Both accounts have a card for October 2026. Void one of them first.';
+    expect(leagueErrorDescriptor(conflict, 'card_conflict'))
+      .toEqual({ key: 'league.error.cardConflict', params: { monthKey: '2026-10', year: '2026' } });
+    expect(leagueErrorText(new LeagueError(conflict, { hint: 'card_conflict' }))).toBe(conflict);
+    expect(leagueErrorDescriptor('Pablo is already in this league.', 'already_member'))
+      .toEqual({ key: 'league.error.playerAlreadyInLeague', params: { name: 'Pablo' } });
+    await setLanguagePref('es');
+    expect(leagueErrorText(new LeagueError(conflict, { hint: 'card_conflict' })))
+      .toBe('Las dos cuentas tienen tarjeta en octubre de 2026. Anula una primero.');
+    expect(leagueErrorText(new LeagueError('That player already holds Kiko G. in this league.', { hint: 'has_spot' })))
+      .toBe('Ese jugador ya tiene la plaza Kiko G. en esta liga.');
+  });
+
   test('a reworded server sentence still translates by its hint when the hint has one sentence', async () => {
     await setLanguagePref('es');
     expect(leagueErrorText(new LeagueError('Too soon, try tomorrow.', { hint: 'remind_too_soon' })))
