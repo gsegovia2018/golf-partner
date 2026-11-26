@@ -142,4 +142,6 @@ export default {
   'league.members.reject': 'Reject',
   'league.members.reclaimDone': '{spot}\'s spot recovered',
   'league.members.newDone': '{name} is in the league',
+  // A reclaim the admin approved (member_transferred).
+  'league.members.histTransferred': '{spot}\'s spot moved from account "{from}" to "{name}"',
 };

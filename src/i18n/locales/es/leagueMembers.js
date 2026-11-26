@@ -142,4 +142,6 @@ export default {
   'league.members.reject': 'Rechazar',
   'league.members.reclaimDone': 'Plaza de {spot} recuperada',
   'league.members.newDone': '{name} ya está en la liga',
+  // A reclaim the admin approved (member_transferred).
+  'league.members.histTransferred': 'La plaza de {spot} pasó de la cuenta "{from}" a "{name}"',
 };

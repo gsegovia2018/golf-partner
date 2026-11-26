@@ -6,17 +6,20 @@ import { isVoid } from './leagueCardPhase';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 // Claims still standing, oldest first. A spot's last log entry decides: a
-// 'spot_claimed' whose account is still an active member is a live claim; a
-// later 'spot_released' (or the account leaving) ends it.
+// 'spot_claimed' whose account is still an active member is a live claim; so
+// is a 'member_transferred' (an admin approved a reclaim: the spot moved to
+// the new account), flagged `transfer`; a later 'spot_released' (or the
+// account leaving) ends it.
+const HOLDS = new Set(['spot_claimed', 'member_transferred']);
 export function activeSpotClaims(events, members) {
   const latest = new Map();
   for (const ev of events ?? []) {
     if (!ev.inviteeId) continue;
-    if (ev.kind === 'spot_claimed' || ev.kind === 'spot_released') latest.set(ev.inviteeId, ev);
+    if (HOLDS.has(ev.kind) || ev.kind === 'spot_released') latest.set(ev.inviteeId, ev);
   }
   const activeIds = new Set((members ?? []).filter(isOnBoard).map((m) => m.userId));
   return [...latest.values()]
-    .filter((ev) => ev.kind === 'spot_claimed' && activeIds.has(ev.userId))
+    .filter((ev) => HOLDS.has(ev.kind) && activeIds.has(ev.userId))
     .map((ev) => ({
       eventId: ev.id,
       inviteeId: ev.inviteeId,
@@ -25,14 +28,16 @@ export function activeSpotClaims(events, members) {
       accountName: ev.data?.name ?? '',
       handicap: ev.data?.handicap == null ? null : Number(ev.data.handicap),
       at: ev.at,
+      transfer: ev.kind === 'member_transferred',
     }))
     .sort((a, b) => String(a.at).localeCompare(String(b.at)));
 }
 
-// Claims the admin has not dismissed with "Looks right" on this device.
+// Claims the admin has not dismissed with "Looks right" on this device. A
+// transfer is one the admin approved: nothing to check, so never pending.
 export function pendingSpotClaims(claims, seenIds) {
   const seen = new Set((seenIds ?? []).map(String));
-  return (claims ?? []).filter((c) => !seen.has(String(c.eventId)));
+  return (claims ?? []).filter((c) => !c.transfer && !seen.has(String(c.eventId)));
 }
 
 // The live claim of a member's account, for the "claimed a spot" row line.
@@ -91,6 +96,10 @@ export function membershipHistory(events, nameOf, limit = 8) {
       case 'removed': return { key: 'league.members.histRemoved', params: { name: who, actor } };
       case 'spot_claimed': return { key: 'league.members.histClaimed', params: { spot: ev.data?.spot_name ?? '', name: who } };
       case 'spot_released': return { key: 'league.members.histReleased', params: { spot: ev.data?.spot_name ?? '', actor } };
+      case 'member_transferred': return {
+        key: 'league.members.histTransferred',
+        params: { spot: ev.data?.spot_name ?? '', from: ev.data?.from_name || nameOf(ev.data?.from), name: who },
+      };
       case 'invite_code_rotated': return { key: 'league.members.histCode', params: { actor } };
       default: return null;
     }

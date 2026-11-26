@@ -96,3 +96,31 @@ test('membershipHistory lists the log newest first with who and what', () => {
     ['league.members.histPromoted', { name: 'Kike' }],
   ]);
 });
+
+describe('a reclaim the admin approved (member_transferred)', () => {
+  const claimed = ev(1, 'spot_claimed', { userId: 't', inviteeId: 'i1', data: { spot_name: 'Pablo', name: 'Pablo (old)', handicap: 14.2 } });
+  const moved = ev(2, 'member_transferred', {
+    userId: 'k', inviteeId: 'i1', actorUserId: 'a',
+    data: { spot_name: 'Pablo', name: 'Pablo New', from: 't', from_name: 'Pablo (old)', handicap: 14.2, cards: 2 },
+  });
+
+  test('is the new holder\'s claim (Release works), never a pending "looks right" card', () => {
+    const claims = activeSpotClaims([claimed, moved], members);
+    expect(claims).toEqual([expect.objectContaining({
+      eventId: 2, inviteeId: 'i1', userId: 'k', spotName: 'Pablo', accountName: 'Pablo New', handicap: 14.2, transfer: true,
+    })]);
+    expect(claimForUser(claims, 'k')).toMatchObject({ transfer: true });
+    expect(pendingSpotClaims(claims, [])).toEqual([]);
+  });
+
+  test('a later release ends it', () => {
+    expect(activeSpotClaims([claimed, moved, ev(3, 'spot_released', { userId: 'k', inviteeId: 'i1' })], members)).toEqual([]);
+  });
+
+  test('the history says the spot moved, from which account to which', () => {
+    const out = membershipHistory([claimed, moved], (id) => ({ a: 'Marcos', k: 'Pablo New' }[id] ?? 'Former member'));
+    expect(out[0]).toMatchObject({
+      key: 'league.members.histTransferred', params: { spot: 'Pablo', from: 'Pablo (old)', name: 'Pablo New' },
+    });
+  });
+});
