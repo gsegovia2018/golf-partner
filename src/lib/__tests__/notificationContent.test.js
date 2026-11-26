@@ -331,6 +331,59 @@ describe('league integrity notifications (20261016000000)', () => {
       .toBe('Gil is no longer an admin of Mulligan');
   });
 
+  test('join requests: the admin hears the ask, the requester the decision', () => {
+    const ask = { league_id: 'L1', league_name: 'Mulligan', actor_name: 'Pablo', request_id: 'R1' };
+    expect(renderNotification('league_join_requested', { ...ask, kind: 'new' })).toEqual({
+      icon: 'user-plus', title: 'Request to join', body: 'Pablo asked to join Mulligan',
+    });
+    expect(renderNotification('league_join_requested', { ...ask, kind: 'reclaim', spot_name: 'Pablo G.' }).body)
+      .toBe('Pablo asked to take back the spot Pablo G. in Mulligan');
+    expect(renderNotification('league_join_requested', { kind: 'reclaim' }).body)
+      .toBe('Someone asked to join the league');
+
+    const decided = { league_id: 'L1', league_name: 'Mulligan', actor_name: 'Ana', invite_code: 'ABCD2345' };
+    expect(renderNotification('league_join_decided', { ...decided, approved: true, kind: 'new' })).toEqual({
+      icon: 'user-plus', title: 'Request approved', body: 'Ana approved your request to join Mulligan',
+    });
+    expect(renderNotification('league_join_decided', { ...decided, approved: true, kind: 'reclaim', spot_name: 'Pablo G.' }).body)
+      .toBe('Ana gave you back the spot Pablo G. in Mulligan');
+    expect(renderNotification('league_join_decided', { ...decided, approved: false, kind: 'reclaim' })).toEqual({
+      icon: 'user-x', title: 'Request declined', body: 'Ana declined your request to join Mulligan',
+    });
+    expect(renderNotification('league_join_decided', {}).body).toBe('An admin declined your request to join the league');
+  });
+
+  test('join requests open Members (admin), the board (approved) or the join screen (rejected)', () => {
+    expect(notificationLink('league_join_requested', { league_id: 'L1' }))
+      .toEqual({ screen: 'LeagueMembers', params: { leagueId: 'L1' } });
+    expect(notificationLink('league_join_decided', { league_id: 'L1', approved: true, invite_code: 'ABCD2345' }))
+      .toEqual({ screen: 'LeagueBoard', params: { leagueId: 'L1' } });
+    expect(notificationLink('league_join_decided', { league_id: 'L1', approved: false, invite_code: 'ABCD2345' }))
+      .toEqual({ screen: 'JoinLeague', params: { code: 'ABCD2345' } });
+    expect(notificationLink('league_join_decided', { league_id: 'L1', approved: false }))
+      .toEqual({ screen: 'Notifications' });
+  });
+
+  test('join request pushes match the inbox in en and es', () => {
+    const payloads = [
+      {},
+      { league_name: 'Mulligan', actor_name: 'Pablo', kind: 'new' },
+      { league_name: 'Mulligan', actor_name: 'Pablo', kind: 'reclaim', spot_name: 'Tío Juan' },
+      { league_name: 'Mulligan', actor_name: 'Ana', kind: 'reclaim', approved: true, spot_name: 'Tío Juan' },
+      { league_name: 'Mulligan', actor_name: 'Ana', kind: 'new', approved: true },
+      { league_name: 'Mulligan', actor_name: 'Ana', kind: 'new', approved: false },
+    ];
+    ['league_join_requested', 'league_join_decided'].forEach((type) => {
+      ['en', 'es'].forEach((lang) => payloads.forEach((data) => {
+        const push = renderPushText(type, data, lang);
+        const inbox = renderNotification(type, data, lang);
+        expect({ type, lang, data, title: push.title, body: push.body })
+          .toEqual({ type, lang, data, title: inbox.title, body: inbox.body });
+        expect(`${push.title} ${push.body}`).not.toMatch(/notif\.|\{\w+\}|undefined/);
+      }));
+    });
+  });
+
   const types = ['league_card_rescheduled', 'league_card_withdrawn', 'league_card_auto_withdrawn',
     'league_card_voided', 'league_card_reopened', 'league_card_approved', 'league_handicap_changed',
     'league_member_removed', 'league_spot_claimed', 'league_spot_released',
@@ -408,6 +461,20 @@ describe('renderNotification in Spanish', () => {
       .toBe('Votación sobre el hándicap de Ana: de 12,4 a 10,8');
     expect(es('league_post_reminder', { ...base, course_name: 'Golf Olivar', post_by: '2026-10-24T18:30:00Z' }).body)
       .toMatch(/^Publica tu tarjeta de Golf Olivar antes de las \d{2}:\d{2} o no contará para Tour$/);
+  });
+
+  test('join request copy', () => {
+    expect(es('league_join_requested', { ...base, kind: 'reclaim', spot_name: 'Pablo G.' })).toEqual({
+      icon: 'user-plus', title: 'Solicitud para unirse', body: 'Pablo ha pedido recuperar la plaza Pablo G. en Tour',
+    });
+    expect(es('league_join_requested', { ...base, kind: 'new' }).body).toBe('Pablo ha pedido unirse a Tour');
+    expect(es('league_join_decided', { ...base, actor_name: 'Ana', approved: true, kind: 'reclaim', spot_name: 'Pablo G.' }).body)
+      .toBe('Ana te ha devuelto la plaza Pablo G. en Tour');
+    expect(es('league_join_decided', { ...base, actor_name: 'Ana', approved: true, kind: 'new' }).title)
+      .toBe('Solicitud aceptada');
+    expect(es('league_join_decided', { ...base, actor_name: 'Ana', approved: false })).toEqual({
+      icon: 'user-x', title: 'Solicitud rechazada', body: 'Ana ha rechazado tu solicitud para unirte a Tour',
+    });
   });
 
   test('unknown types fall back to the Spanish default', () => {

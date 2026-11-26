@@ -114,6 +114,14 @@ export default {
   'notif.spotReleased.you': '{actor} released your spot in {league}',
   'notif.spotReleased.spot': '{actor} released the spot {spot} in {league}',
   'notif.spotReleased.noSpot': '{actor} released a spot in {league}',
+  'notif.joinRequested.title': 'Request to join',
+  'notif.joinRequested.new': '{actor} asked to join {league}',
+  'notif.joinRequested.reclaim': '{actor} asked to take back the spot {spot} in {league}',
+  'notif.joinApproved.title': 'Request approved',
+  'notif.joinApproved.new': '{actor} approved your request to join {league}',
+  'notif.joinApproved.reclaim': '{actor} gave you back the spot {spot} in {league}',
+  'notif.joinRejected.title': 'Request declined',
+  'notif.joinRejected.body': '{actor} declined your request to join {league}',
 
   'notif.default.title': 'Notification',
 };

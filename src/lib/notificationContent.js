@@ -408,6 +408,37 @@ export function renderNotification(type, data = {}, lang = getLanguage()) {
               league: data.league_name || T('notif.fallback.theLeague'),
             }),
         };
+    // To the admins: someone asks to join, or to take back a spot.
+    case 'league_join_requested': {
+      const p = {
+        actor: data.actor_name || T('notif.fallback.someone'),
+        league: data.league_name || T('notif.fallback.theLeague'),
+      };
+      return {
+        icon: 'user-plus',
+        title: T('notif.joinRequested.title'),
+        body: data.kind === 'reclaim' && data.spot_name
+          ? T('notif.joinRequested.reclaim', { ...p, spot: data.spot_name })
+          : T('notif.joinRequested.new', p),
+      };
+    }
+    // To the requester: an admin approved or rejected it.
+    case 'league_join_decided': {
+      const p = {
+        actor: data.actor_name || T('notif.fallback.admin'),
+        league: data.league_name || T('notif.fallback.theLeague'),
+      };
+      if (data.approved !== true) {
+        return { icon: 'user-x', title: T('notif.joinRejected.title'), body: T('notif.joinRejected.body', p) };
+      }
+      return {
+        icon: 'user-plus',
+        title: T('notif.joinApproved.title'),
+        body: data.kind === 'reclaim' && data.spot_name
+          ? T('notif.joinApproved.reclaim', { ...p, spot: data.spot_name })
+          : T('notif.joinApproved.new', p),
+      };
+    }
     default:
       return { icon: 'bell', title: T('notif.default.title'), body: '' };
   }
@@ -487,6 +518,14 @@ export function notificationLink(type, data = {}) {
     case 'league_member_removed':
     case 'league_spot_released':
       return data.you ? { screen: 'Notifications' } : { screen: 'LeagueBoard', params: { leagueId: data.league_id } };
+    // The admin decides on the Members screen.
+    case 'league_join_requested':
+      return { screen: 'LeagueMembers', params: { leagueId: data.league_id } };
+    // Approved: the board. Rejected: the join screen, to ask again.
+    case 'league_join_decided':
+      if (data.approved === true) return { screen: 'LeagueBoard', params: { leagueId: data.league_id } };
+      return data.invite_code ? { screen: 'JoinLeague', params: { code: data.invite_code } }
+        : { screen: 'Notifications' };
     default:
       return { screen: 'Notifications' };
   }

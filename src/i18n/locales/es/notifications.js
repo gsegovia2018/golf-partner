@@ -114,6 +114,14 @@ export default {
   'notif.spotReleased.you': '{actor} ha liberado tu plaza en {league}',
   'notif.spotReleased.spot': '{actor} ha liberado la plaza {spot} en {league}',
   'notif.spotReleased.noSpot': '{actor} ha liberado una plaza en {league}',
+  'notif.joinRequested.title': 'Solicitud para unirse',
+  'notif.joinRequested.new': '{actor} ha pedido unirse a {league}',
+  'notif.joinRequested.reclaim': '{actor} ha pedido recuperar la plaza {spot} en {league}',
+  'notif.joinApproved.title': 'Solicitud aceptada',
+  'notif.joinApproved.new': '{actor} ha aceptado tu solicitud para unirte a {league}',
+  'notif.joinApproved.reclaim': '{actor} te ha devuelto la plaza {spot} en {league}',
+  'notif.joinRejected.title': 'Solicitud rechazada',
+  'notif.joinRejected.body': '{actor} ha rechazado tu solicitud para unirte a {league}',
 
   'notif.default.title': 'Notificación',
 };
