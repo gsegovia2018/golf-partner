@@ -9,6 +9,7 @@ import { parseOAuthError, getWebRedirectTo, getPasswordResetRedirectTo } from '.
 import { isResetPasswordUrl } from '../lib/passwordReset';
 import { EMAIL_RE } from '../lib/email';
 import { isEmailThrottledError } from '../lib/guestAccount';
+import { claimOAuthCode, resetOAuthCodes } from '../lib/oauthCodes';
 import { t as translate } from '../i18n';
 
 const isWeb = Platform.OS === 'web';
@@ -27,16 +28,14 @@ function showAuthError(error) {
   Alert.alert(translate('common.error'), message);
 }
 
-// OAuth `code`s already claimed for an exchange, app-wide. A code is one-time,
-// and the guard must outlive the hook: getInitialURL keeps returning the
-// cold-start URL for the whole run, so a remounted AuthScreen (or the league
-// invite form) would otherwise try to exchange it again. The in-app browser
-// result and the deep-link listener can also both deliver the same callback.
-const _claimedOAuthCodes = new Set();
+// OAuth `code`s already claimed for an exchange live app-wide in
+// lib/oauthCodes (shared with a guest linking Google in lib/guestAccount): a
+// code is one-time, and the guard must outlive the hook (getInitialURL keeps
+// returning the cold-start URL for the whole run).
 
 // Tests only.
 export function __resetOAuthCodesForTests() {
-  _claimedOAuthCodes.clear();
+  resetOAuthCodes();
 }
 
 export default function useAuthSignIn({ mode = 'signin', onSignedUp } = {}) {
@@ -96,9 +95,7 @@ export default function useAuthSignIn({ mode = 'signin', onSignedUp } = {}) {
       return;
     }
     const { code } = params;
-    if (!code) return;
-    if (_claimedOAuthCodes.has(code)) return;
-    _claimedOAuthCodes.add(code);
+    if (!claimOAuthCode(code)) return;
     const { error } = await supabase.auth.exchangeCodeForSession(code);
     if (error) Alert.alert(translate('common.error'), error.message);
     // On success `onAuthStateChange` swaps in the app.
