@@ -7,6 +7,7 @@ import { supabase } from '../lib/supabase';
 import { authUserId } from '../lib/authUser';
 import { takesMonth } from './leagueRules';
 import { leagueErrorDescriptor } from './leagueErrors';
+import { rowToJoinRequest } from './leagueJoinRequest';
 import { track } from '../lib/telemetry';
 import { isNetworkFailure } from '../lib/errorReporting';
 
@@ -617,6 +618,40 @@ export async function listLeagueInvitees(leagueId) {
 // Admin: drop a spot nobody has taken.
 export async function removeLeagueInvitee(leagueId, inviteeId) {
   await rpc('remove_league_invitee', { p_league: leagueId, p_invitee: inviteeId });
+}
+
+// Admin: pending join requests, oldest first (rowToJoinRequest). A reclaim
+// carries `holder`, the account holding the spot now. 42501 for a non-admin.
+export async function listLeagueJoinRequests(leagueId) {
+  return ((await rpc('get_league_join_requests', { p_league: leagueId })) ?? []).map(rowToJoinRequest);
+}
+
+// My latest join request in the league of this invite code, or null.
+export async function getMyLeagueJoinRequest(code) {
+  return rowToJoinRequest(await rpc('get_my_league_join_request', { p_code: code }));
+}
+
+// The requester withdraws a pending request. Hint 'not_pending' once decided.
+export async function cancelLeagueJoinRequest(requestId) {
+  await rpc('cancel_league_join_request', { p_id: requestId });
+}
+
+// Admin: approve or reject. `handicap` (approve 'new' only) overrides the
+// proposed one; the server caps it. Hints: 'not_pending', 'already_member',
+// and for a reclaim 'card_conflict', 'spot_changed', 'last_admin', 'has_spot'.
+// Returns { id, status, kind, userId, leagueHandicap, cards }.
+export async function decideLeagueJoinRequest(requestId, approve, handicap = null) {
+  const d = await rpc('decide_league_join_request', {
+    p_id: requestId, p_approve: !!approve, p_handicap: handicap ?? null,
+  });
+  return {
+    id: d?.id ?? requestId,
+    status: d?.status ?? null,
+    kind: d?.kind ?? null,
+    userId: d?.user_id ?? null,
+    leagueHandicap: num(d?.league_handicap),
+    cards: d?.cards ?? null,
+  };
 }
 
 // Returns { leagueId }. `displayName` is required by the server for a guest

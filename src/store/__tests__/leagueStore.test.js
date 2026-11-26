@@ -10,6 +10,7 @@ import {
   getLeagueMarkerCandidates, requestLeagueMarker, remindLeagueMarker, cancelLeagueMarkerRequest,
   withdrawLeagueCard, getLeagueCardEvents, getLeagueGameStatus, removeLeagueMember, rotateLeagueInviteCode,
   releaseLeagueInvitee, getLeagueMemberEvents, getMyLeagueCardsForRound,
+  listLeagueJoinRequests, getMyLeagueJoinRequest, cancelLeagueJoinRequest, decideLeagueJoinRequest,
 } from '../leagueStore';
 
 // mockState is read inside the jest.mock factories; the `mock` prefix is what
@@ -238,6 +239,56 @@ describe('RPC params', () => {
     expect(lastRpc()).toEqual(['get_league_invitees', { p_league: 'L1' }]);
     await removeLeagueInvitee('L1', 'I1');
     expect(lastRpc()).toEqual(['remove_league_invitee', { p_league: 'L1', p_invitee: 'I1' }]);
+  });
+
+  test('listLeagueJoinRequests maps the pending requests and the spot holder', async () => {
+    ok([{
+      id: 'R1', kind: 'reclaim', user_id: 'u2', name: 'Pablo', proposed_handicap: null,
+      invitee_id: 'I1', spot_name: 'Pablo Spot', spot_handicap: '18.0', created_at: 't',
+      holder_user_id: 'u1', holder_name: 'Pablo Old', holder_cards: 2, holder_is_guest: true,
+    }]);
+    expect(await listLeagueJoinRequests('L1')).toEqual([{
+      id: 'R1', kind: 'reclaim', status: 'pending', userId: 'u2', name: 'Pablo', proposedHandicap: null,
+      inviteeId: 'I1', spotName: 'Pablo Spot', spotHandicap: 18, createdAt: 't', decidedAt: null,
+      holder: { userId: 'u1', name: 'Pablo Old', cards: 2, isGuest: true },
+    }]);
+    expect(lastRpc()).toEqual(['get_league_join_requests', { p_league: 'L1' }]);
+    ok(null);
+    expect(await listLeagueJoinRequests('L1')).toEqual([]);
+  });
+
+  test('getMyLeagueJoinRequest maps my request, null when none', async () => {
+    ok({ id: 'R1', kind: 'new', status: 'rejected', spot_name: null, created_at: 't1', decided_at: 't2' });
+    expect(await getMyLeagueJoinRequest('ABC')).toMatchObject({
+      id: 'R1', kind: 'new', status: 'rejected', spotName: null, createdAt: 't1', decidedAt: 't2', holder: null,
+    });
+    expect(lastRpc()).toEqual(['get_my_league_join_request', { p_code: 'ABC' }]);
+    ok(null);
+    expect(await getMyLeagueJoinRequest('ABC')).toBeNull();
+  });
+
+  test('cancelLeagueJoinRequest, decideLeagueJoinRequest', async () => {
+    await cancelLeagueJoinRequest('R1');
+    expect(lastRpc()).toEqual(['cancel_league_join_request', { p_id: 'R1' }]);
+    ok({ id: 'R1', status: 'approved', kind: 'reclaim', user_id: 'u2', league_handicap: '18.0', cards: 2 });
+    expect(await decideLeagueJoinRequest('R1', true)).toEqual({
+      id: 'R1', status: 'approved', kind: 'reclaim', userId: 'u2', leagueHandicap: 18, cards: 2,
+    });
+    expect(lastRpc()).toEqual(['decide_league_join_request', { p_id: 'R1', p_approve: true, p_handicap: null }]);
+    ok({ id: 'R2', status: 'approved', kind: 'new', user_id: 'u3', league_handicap: '28.0', cards: null });
+    await decideLeagueJoinRequest('R2', true, 35);
+    expect(lastRpc()).toEqual(['decide_league_join_request', { p_id: 'R2', p_approve: true, p_handicap: 35 }]);
+    ok({ id: 'R3', status: 'rejected', kind: 'new', user_id: 'u4', league_handicap: null, cards: null });
+    expect(await decideLeagueJoinRequest('R3', false)).toMatchObject({ status: 'rejected', leagueHandicap: null });
+    expect(lastRpc()[1]).toEqual({ p_id: 'R3', p_approve: false, p_handicap: null });
+  });
+
+  test('a reclaim refusal keeps its hint', async () => {
+    mockState.rpcResult = {
+      data: null,
+      error: { code: 'P0001', message: 'Both accounts have a card for October 2026. Void one of them first.', hint: 'card_conflict' },
+    };
+    await expect(decideLeagueJoinRequest('R1', true)).rejects.toMatchObject({ hint: 'card_conflict', code: 'P0001' });
   });
 
   test('setLeagueHandicap returns the clamped number', async () => {
