@@ -19,6 +19,8 @@ jest.mock('../../store/leagueStore', () => ({
   rotateLeagueInviteCode: jest.fn(() => Promise.resolve({ inviteCode: 'NEWCODE2' })),
   releaseLeagueInvitee: jest.fn(() => Promise.resolve()),
   getLeagueMemberEvents: jest.fn(() => Promise.resolve([])),
+  listLeagueJoinRequests: jest.fn(() => Promise.resolve([])),
+  decideLeagueJoinRequest: jest.fn(),
 }));
 
 const store = require('../../store/leagueStore');
@@ -57,6 +59,7 @@ describe('LeagueMembersScreen', () => {
     jest.clearAllMocks();
     store.getLeagueCached.mockResolvedValue(null);
     store.getLeagueMemberEvents.mockResolvedValue([]);
+    store.listLeagueJoinRequests.mockResolvedValue([]);
     return AsyncStorage.clear();
   });
 
@@ -296,6 +299,96 @@ describe('LeagueMembersScreen', () => {
       const { getByText } = renderScreen();
       await waitFor(() => getByText('MEMBERSHIP HISTORY'));
       expect(getByText(/You made a new invite code · /)).toBeTruthy();
+    });
+  });
+
+  describe('join requests (D-4)', () => {
+    const RECLAIM = {
+      id: 'R1', kind: 'reclaim', status: 'pending', userId: 'u9', name: 'Pablo Serrano', proposedHandicap: null,
+      inviteeId: 'I1', spotName: 'Pablo Serrano', spotHandicap: 18, createdAt: 't1', decidedAt: null, decidedByName: null,
+      holder: { userId: 'u8', name: 'Pablo Serrano', cards: 2, isGuest: true, handicap: 14.2 },
+    };
+    const NEW = {
+      id: 'R2', kind: 'new', status: 'pending', userId: 'u7', name: 'Carlos Méndez', proposedHandicap: 18.4,
+      inviteeId: null, spotName: null, spotHandicap: null, createdAt: 't2', decidedAt: null, decidedByName: null, holder: null,
+    };
+    const renderScreen = () => render(wrap(<LeagueMembersScreen navigation={navigation} route={route} />));
+
+    test('an admin sees each request: what a reclaim moves, a new player\'s handicap', async () => {
+      store.getLeague.mockResolvedValue(snapshot());
+      store.listLeagueJoinRequests.mockResolvedValue([RECLAIM, NEW]);
+      const { getByText, getAllByText, getByLabelText } = renderScreen();
+      await waitFor(() => getByText('REQUESTS · 2'));
+      expect(store.listLeagueJoinRequests).toHaveBeenCalledWith('L1');
+      expect(getByText('Reclaim')).toBeTruthy();
+      expect(getByText('Held by "Pablo Serrano"')).toBeTruthy();
+      expect(getByText('Guest')).toBeTruthy();
+      expect(getByText('Takes over 2 cards and handicap 14.2')).toBeTruthy();
+      expect(getByText('New')).toBeTruthy();
+      expect(getByLabelText('Proposed handicap, Carlos Méndez').props.value).toBe('18.4');
+      expect(getAllByText('Approve')).toHaveLength(2);
+      expect(getAllByText('Reject')).toHaveLength(2);
+    });
+
+    test('approving a reclaim says the spot is recovered, drops the request and reloads the members', async () => {
+      store.getLeague.mockResolvedValue(snapshot());
+      store.listLeagueJoinRequests.mockResolvedValueOnce([RECLAIM, NEW]).mockResolvedValue([NEW]);
+      store.decideLeagueJoinRequest.mockResolvedValue({ id: 'R1', status: 'approved', kind: 'reclaim' });
+      const { getByText, getAllByText, queryByText } = renderScreen();
+      await waitFor(() => getByText('REQUESTS · 2'));
+      const loads = store.getLeague.mock.calls.length;
+      fireEvent.press(getAllByText('Approve')[0]);
+      await waitFor(() => getByText("Pablo Serrano's spot recovered"));
+      expect(store.decideLeagueJoinRequest).toHaveBeenCalledWith('R1', true, null);
+      await waitFor(() => getByText('REQUESTS · 1'));
+      expect(queryByText('Reclaim')).toBeNull();
+      expect(store.getLeague.mock.calls.length).toBeGreaterThan(loads);
+    });
+
+    test('approving a new player sends the edited handicap, capped; rejecting sends no handicap', async () => {
+      store.getLeague.mockResolvedValue(snapshot());
+      store.listLeagueJoinRequests.mockResolvedValue([NEW]);
+      store.decideLeagueJoinRequest.mockResolvedValue({ id: 'R2', status: 'approved', kind: 'new' });
+      const { getByText, getByLabelText } = renderScreen();
+      await waitFor(() => getByText('REQUESTS · 1'));
+      fireEvent.changeText(getByLabelText('Proposed handicap, Carlos Méndez'), '40');
+      fireEvent.press(getByText('Approve'));
+      await waitFor(() => getByText('Carlos Méndez is in the league'));
+      expect(store.decideLeagueJoinRequest).toHaveBeenCalledWith('R2', true, 30);
+    });
+
+    test('reject sends no handicap and shows no notice', async () => {
+      store.getLeague.mockResolvedValue(snapshot());
+      store.listLeagueJoinRequests.mockResolvedValue([NEW]);
+      store.decideLeagueJoinRequest.mockResolvedValue({ id: 'R2', status: 'rejected', kind: 'new' });
+      const { getByText, queryByText } = renderScreen();
+      await waitFor(() => getByText('REQUESTS · 1'));
+      fireEvent.press(getByText('Reject'));
+      await waitFor(() => expect(store.decideLeagueJoinRequest).toHaveBeenCalledWith('R2', false, null));
+      expect(queryByText('Carlos Méndez is in the league')).toBeNull();
+    });
+
+    test('a card conflict prints under its request, which stays', async () => {
+      const { LeagueError } = jest.requireActual('../../store/leagueStore');
+      store.getLeague.mockResolvedValue(snapshot());
+      store.listLeagueJoinRequests.mockResolvedValue([RECLAIM]);
+      store.decideLeagueJoinRequest.mockRejectedValue(
+        new LeagueError('Both accounts have a card for November 2026. Void one of them first.', { hint: 'card_conflict' }),
+      );
+      const { getByText } = renderScreen();
+      await waitFor(() => getByText('REQUESTS · 1'));
+      fireEvent.press(getByText('Approve'));
+      await waitFor(() => getByText('Both accounts have a card for November 2026. Void one of them first.'));
+      expect(getByText('Reclaim')).toBeTruthy();
+    });
+
+    test('plain members neither load nor see requests', async () => {
+      store.getLeague.mockResolvedValue(snapshot({ admin: false }));
+      store.listLeagueJoinRequests.mockResolvedValue([NEW]);
+      const { getByText, queryByText } = renderScreen();
+      await waitFor(() => getByText('You (Marcos)'));
+      expect(store.listLeagueJoinRequests).not.toHaveBeenCalled();
+      expect(queryByText('REQUESTS · 1')).toBeNull();
     });
   });
 });
