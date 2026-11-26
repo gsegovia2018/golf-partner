@@ -18,7 +18,7 @@ export const BAR_ROUTE_NAMES = new Set([
   'Stats', 'MyStats', 'PlayerStats', 'CourseStats', 'ClubStat', 'LeagueStats',
   'CoursesLibrary', 'CourseLibraryDetail', 'PlayersLibrary', 'Players', 'Friends', 'Bag',
   'Tournament', 'LeagueBoard', 'LeagueMembers', 'PartyBoard', 'SharedBoard', 'RoundSummary', 'Finished',
-  'Profile', 'Settings', 'Notifications', 'Gallery', 'SwingHome',
+  'Profile', 'Settings', 'Notifications', 'Gallery', 'SwingHome', 'Account',
 ]);
 
 // rootRouteName: the route on top of the root stack ('Main' is the tabs).

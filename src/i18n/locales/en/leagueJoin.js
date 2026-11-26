@@ -312,4 +312,8 @@ export default {
   "league.join.reclaimCards": { one: "With {count} card. {name} approves it.", other: "With {count} cards. {name} approves it." },
   "league.join.reclaimCardsAdmin": { one: "With {count} card. The admin approves it.", other: "With {count} cards. The admin approves it." },
   "league.join.guestNeedsAccount": "Leagues need an account with email or Google.",
+  // A guest whose email or Google account is taken logs in instead («Cuenta»).
+  "league.join.loginTitle": "Log in to your account?",
+  "league.join.loginBody": "You're playing as a guest on this phone. Logging in leaves the guest session, and anything you did as a guest stays behind.",
+  "league.join.stayGuest": "Stay as guest",
 };

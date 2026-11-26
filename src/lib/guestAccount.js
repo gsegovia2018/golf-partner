@@ -1,4 +1,4 @@
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
 import { makeRedirectUri } from 'expo-auth-session';
 import * as QueryParams from 'expo-auth-session/build/QueryParams';
@@ -61,6 +61,17 @@ export async function saveGuestWithPassword({ email, password, name }) {
   return 'confirmEmail';
 }
 
+// After 'confirmEmail': refresh the session whenever the app comes back to
+// the front, so a guest who opened the confirmation link elsewhere is a
+// permanent user at once instead of at the next token refresh. Returns the
+// unsubscribe.
+export function refreshSessionOnFocus() {
+  const sub = AppState.addEventListener('change', (state) => {
+    if (state === 'active') Promise.resolve().then(() => supabase.auth.refreshSession()).catch(() => {});
+  });
+  return () => sub.remove();
+}
+
 // An identity linked to someone else already, or Google answering an error.
 export function isIdentityTakenError(error) {
   if (!error) return false;
@@ -88,16 +99,17 @@ async function completeLink(url) {
 
 // Link Google to the current guest (D2, D3): same user id, Google identity
 // added, no longer anonymous. Web leaves the page for Google and comes back to
-// the same URL (the client exchanges the code on load, detectSessionInUrl);
-// resolves 'redirecting'. Native opens the in-app browser like
+// `redirectTo` (default: the same URL; the client exchanges the code on load,
+// detectSessionInUrl); resolves 'redirecting'. A failed link comes back with
+// ?error=… in that URL. Native opens the in-app browser like
 // useAuthSignIn's signInWithProvider and exchanges the returned code; resolves
 // 'linked' or 'cancelled'. Throws an AuthError (isIdentityTakenError when the
 // Google account belongs to another user).
-export async function linkGuestToGoogle() {
+export async function linkGuestToGoogle({ redirectTo: webRedirectTo = null } = {}) {
   if (Platform.OS === 'web') {
     const { error } = await supabase.auth.linkIdentity({
       provider: 'google',
-      options: { redirectTo: getWebRedirectTo() },
+      options: { redirectTo: webRedirectTo ?? getWebRedirectTo() },
     });
     if (error) throw error;
     return 'redirecting';

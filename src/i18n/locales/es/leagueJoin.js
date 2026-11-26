@@ -312,4 +312,8 @@ export default {
   "league.join.reclaimCards": { one: "Con {count} tarjeta. Lo aprueba {name}.", other: "Con {count} tarjetas. Lo aprueba {name}." },
   "league.join.reclaimCardsAdmin": { one: "Con {count} tarjeta. Lo aprueba el admin.", other: "Con {count} tarjetas. Lo aprueba el admin." },
   "league.join.guestNeedsAccount": "Las ligas piden cuenta con correo o Google.",
+  // A guest whose email or Google account is taken logs in instead («Cuenta»).
+  "league.join.loginTitle": "¿Iniciar sesión en tu cuenta?",
+  "league.join.loginBody": "Estás jugando como invitado en este móvil. Si inicias sesión, sales de la sesión de invitado y lo que hayas hecho como invitado se queda ahí.",
+  "league.join.stayGuest": "Seguir como invitado",
 };

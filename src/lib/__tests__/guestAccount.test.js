@@ -3,7 +3,7 @@ import * as WebBrowser from 'expo-web-browser';
 import * as Linking from 'expo-linking';
 import {
   isEmailTakenError, isEmailThrottledError,
-  saveGuestWithPassword, linkGuestToGoogle, isIdentityTakenError,
+  saveGuestWithPassword, linkGuestToGoogle, isIdentityTakenError, refreshSessionOnFocus,
 } from '../guestAccount';
 import { supabase } from '../supabase';
 import { claimOAuthCode, resetOAuthCodes } from '../oauthCodes';
@@ -153,5 +153,35 @@ describe('linkGuestToGoogle', () => {
     supabase.auth.linkIdentity.mockResolvedValue({ data: { url: null }, error: off });
     await expect(linkGuestToGoogle()).rejects.toBe(off);
     expect(WebBrowser.openAuthSessionAsync).not.toHaveBeenCalled();
+  });
+});
+
+describe('linkGuestToGoogle on the web with a return URL', () => {
+  test('goes back to the URL given', async () => {
+    Platform.OS = 'web';
+    supabase.auth.linkIdentity.mockResolvedValue({ data: { url: 'https://g' }, error: null });
+    await expect(linkGuestToGoogle({ redirectTo: 'https://app.example/league/MULL' })).resolves.toBe('redirecting');
+    expect(supabase.auth.linkIdentity).toHaveBeenCalledWith({
+      provider: 'google', options: { redirectTo: 'https://app.example/league/MULL' },
+    });
+  });
+});
+
+describe('refreshSessionOnFocus', () => {
+  test('refreshes when the app comes back, until unsubscribed', async () => {
+    const { AppState } = require('react-native');
+    let listener;
+    const remove = jest.fn();
+    const spy = jest.spyOn(AppState, 'addEventListener').mockImplementation((_, fn) => { listener = fn; return { remove }; });
+    supabase.auth.refreshSession.mockResolvedValue({ data: {}, error: null });
+    const stop = refreshSessionOnFocus();
+    listener('background');
+    listener('active');
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(supabase.auth.refreshSession).toHaveBeenCalledTimes(1);
+    stop();
+    expect(remove).toHaveBeenCalled();
+    spy.mockRestore();
   });
 });
