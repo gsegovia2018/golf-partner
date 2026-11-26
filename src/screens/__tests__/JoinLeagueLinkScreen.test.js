@@ -53,7 +53,6 @@ describe('JoinLeagueLinkScreen', () => {
     signUpForLeague.mockResolvedValue('session');
     handoff.releaseLeagueJoin();
     handoff.consumeJustJoined('MULL7Q4K');
-    handoff.consumeLoginTab();
   });
 
   test('shows the invite hero from the anon preview', async () => {
@@ -205,12 +204,6 @@ describe('JoinLeagueLinkScreen', () => {
     await waitFor(() => utils.getByText('Continue with Google'));
     fireEvent.press(utils.getByText('Continue with Google'));
     expect(mockGoogle).toHaveBeenCalledWith('google');
-  });
-
-  test('opens on the account tab after "Log in instead" from the signed-in screen', async () => {
-    handoff.requestLoginTab();
-    const utils = renderScreen();
-    await waitFor(() => utils.getByText('AuthForm:signin'));
   });
 
   test('an archived league cannot be joined', async () => {

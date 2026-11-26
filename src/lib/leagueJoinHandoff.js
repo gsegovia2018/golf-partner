@@ -10,14 +10,10 @@ import { useSyncExternalStore } from 'react';
 // * justJoined: after a successful join the navigator opens on /league/CODE;
 //   JoinLeagueScreen consumes this to go straight to the board instead of
 //   showing "You're in" for a league the user joined a second ago.
-// * loginTab: a guest who is told their email already has an account and taps
-//   "Log in instead" is signed out; the invite screen then opens on the
-//   "I have an account" tab.
 
 let held = false;
 const listeners = new Set();
 let justJoinedCode = null;
-let loginTab = false;
 
 function emit() { listeners.forEach((l) => l()); }
 
@@ -53,13 +49,4 @@ export function consumeJustJoined(code) {
   if (!justJoinedCode || justJoinedCode !== norm(code)) return false;
   justJoinedCode = null;
   return true;
-}
-
-export function requestLoginTab() { loginTab = true; }
-
-// True once after requestLoginTab().
-export function consumeLoginTab() {
-  const v = loginTab;
-  loginTab = false;
-  return v;
 }

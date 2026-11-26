@@ -18,11 +18,10 @@ import { leagueErrorText } from '../lib/leagueErrorText';
 // `prepare` may resolve { stop: 'status' } to end the join there with that
 // status and without calling join_league.
 
-// What a failed join says: the server's text, and the spot's name when
-// someone else claimed the reserved spot meanwhile.
+// What a failed join says, in the viewer's language. (A spot someone else
+// holds no longer fails: since 20261126000001 it opens a reclaim request.)
 export function leagueJoinFailure(error) {
-  const gone = /^Someone already joined as (.+?)\.?$/.exec(error?.message ?? '');
-  return { takenSpot: gone ? gone[1] : null, text: leagueErrorText(error) || '' };
+  return { text: leagueErrorText(error) || '' };
 }
 
 export default function useLeagueJoin(code) {

@@ -11,11 +11,9 @@ beforeEach(() => {
 });
 
 describe('leagueJoinFailure', () => {
-  test('names a spot someone else claimed', () => {
-    expect(leagueJoinFailure(new Error('Someone already joined as Ana.')).takenSpot).toBe('Ana');
-  });
-  test('other errors have no spot', () => {
-    expect(leagueJoinFailure(new Error('boom')).takenSpot).toBeNull();
+  test('the server text, or empty', () => {
+    expect(leagueJoinFailure(new Error('boom'))).toEqual({ text: 'boom' });
+    expect(leagueJoinFailure(null)).toEqual({ text: '' });
   });
 });
 
@@ -72,6 +70,6 @@ test('a stop from prepare and failures release the guard', async () => {
   expect(res).toEqual({ status: 'emailTaken' });
   expect(joinLeague).not.toHaveBeenCalled();
   await act(async () => { res = await result.current.join({ handicap: 1 }); });
-  expect(res).toMatchObject({ status: 'failed', takenSpot: 'Ana' });
+  expect(res).toMatchObject({ status: 'failed', text: 'Someone already joined as Ana.' });
   expect(result.current.isJoining()).toBe(false);
 });

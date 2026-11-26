@@ -9,9 +9,7 @@ import LeagueHero from '../components/league/LeagueHero';
 import { useT, tr, formatNumber, formatDate } from '../i18n';
 import { signOut } from '../lib/signOut';
 import { signUpForLeague } from '../lib/leagueSignUp';
-import {
-  holdLeagueJoin, releaseLeagueJoin, markJustJoined, consumeLoginTab,
-} from '../lib/leagueJoinHandoff';
+import { holdLeagueJoin, releaseLeagueJoin, markJustJoined } from '../lib/leagueJoinHandoff';
 import { getLeagueInvitePreview, getLeagueInvitee } from '../store/leagueStore';
 import { joinAction, spotsForPicking, joinRequestTitle } from '../store/leagueJoinRequest';
 import useLeagueJoin from '../hooks/useLeagueJoin';
@@ -61,7 +59,7 @@ export default function JoinLeagueLinkScreen({ code }) {
 
   const [preview, setPreview] = useState(null);
   const [state, setState] = useState('loading'); // loading | ready | notfound | error
-  const [tab, setTab] = useState(() => (consumeLoginTab() ? 'account' : 'new'));
+  const [tab, setTab] = useState('new');
   const [showSignIn, setShowSignIn] = useState(false);
   const [attempt, setAttempt] = useState(0); // bumped to retry the preview
   const [step, setStep] = useState('pick'); // pick | greet | form (with invitees)
