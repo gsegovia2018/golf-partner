@@ -153,7 +153,7 @@ DO $$
 DECLARE v_hint text;
 BEGIN
   PERFORM public.join_league((SELECT v FROM inv_ctx WHERE k='code'), NULL, NULL,
-                             (SELECT v::uuid FROM inv_ctx WHERE k='inv:Pablo Spot'));
+                             (SELECT v::uuid FROM inv_ctx WHERE k='inv:Pablo Spot'), 2);
   INSERT INTO inv_smoke (name, ok, detail) VALUES ('a guest cannot claim a spot (account_required)', false, 'no error');
 EXCEPTION WHEN others THEN
   GET STACKED DIAGNOSTICS v_hint = PG_EXCEPTION_HINT;
@@ -163,15 +163,15 @@ END $$;
 
 SELECT set_config('request.jwt.claims', '{"sub":"c0000000-0000-4000-8000-000000000001","role":"authenticated","is_anonymous":false}', true);
 SELECT public.join_league((SELECT v FROM inv_ctx WHERE k='code'), NULL, NULL,
-                          (SELECT v::uuid FROM inv_ctx WHERE k='inv:Pablo Spot'));
+                          (SELECT v::uuid FROM inv_ctx WHERE k='inv:Pablo Spot'), 2);
 -- Re-claiming your own spot is idempotent.
 SELECT public.join_league((SELECT v FROM inv_ctx WHERE k='code'), NULL, NULL,
-                          (SELECT v::uuid FROM inv_ctx WHERE k='inv:Pablo Spot'));
+                          (SELECT v::uuid FROM inv_ctx WHERE k='inv:Pablo Spot'), 2);
 
 DO $$
 BEGIN
   PERFORM public.join_league((SELECT v FROM inv_ctx WHERE k='code'), NULL, NULL,
-                             (SELECT v::uuid FROM inv_ctx WHERE k='inv:Nora Spot'));
+                             (SELECT v::uuid FROM inv_ctx WHERE k='inv:Nora Spot'), 2);
   INSERT INTO inv_smoke (name, ok, detail) VALUES ('one user cannot claim a second spot in a league', false, 'no error');
 EXCEPTION WHEN others THEN
   -- 20261016000000 (R15): an active member can't take a spot at all.
@@ -182,7 +182,7 @@ END $$;
 DO $$
 BEGIN
   PERFORM public.join_league((SELECT v FROM inv_ctx WHERE k='code2'), NULL, NULL,
-                             (SELECT v::uuid FROM inv_ctx WHERE k='inv:Nora Spot'));
+                             (SELECT v::uuid FROM inv_ctx WHERE k='inv:Nora Spot'), 2);
   INSERT INTO inv_smoke (name, ok, detail) VALUES ('a spot from another league is refused', false, 'no error');
 EXCEPTION WHEN others THEN
   INSERT INTO inv_smoke (name, ok, detail) VALUES ('a spot from another league is refused',
@@ -223,7 +223,7 @@ DO $$
 DECLARE r jsonb;
 BEGIN
   r := public.join_league((SELECT v FROM inv_ctx WHERE k='code'), NULL, NULL,
-                          (SELECT v::uuid FROM inv_ctx WHERE k='inv:Pablo Spot'));
+                          (SELECT v::uuid FROM inv_ctx WHERE k='inv:Pablo Spot'), 2);
   INSERT INTO inv_smoke (name, ok, detail) VALUES ('a claimed spot asked by someone else: a pending reclaim request',
     (r->>'pending')::boolean AND r->>'kind' = 'reclaim' AND r->>'request_id' IS NOT NULL, r::text);
 END $$;
@@ -268,18 +268,18 @@ SET LOCAL ROLE authenticated;
 -- N claims Nora Spot passing the spot name: their account name stays.
 SELECT set_config('request.jwt.claims', '{"sub":"c0000000-0000-4000-8000-00000000000d","role":"authenticated","is_anonymous":false}', true);
 SELECT public.join_league((SELECT v FROM inv_ctx WHERE k='code'), NULL, 'Nora Spot',
-                          (SELECT v::uuid FROM inv_ctx WHERE k='inv:Nora Spot'));
+                          (SELECT v::uuid FROM inv_ctx WHERE k='inv:Nora Spot'), 2);
 -- P claims Pedro Spot (28 after the cap) and proposes 20.
 SELECT set_config('request.jwt.claims', '{"sub":"c0000000-0000-4000-8000-00000000000b","role":"authenticated","is_anonymous":false}', true);
 SELECT public.join_league((SELECT v FROM inv_ctx WHERE k='code'), 20, NULL,
-                          (SELECT v::uuid FROM inv_ctx WHERE k='inv:Pedro Spot'));
+                          (SELECT v::uuid FROM inv_ctx WHERE k='inv:Pedro Spot'), 2);
 -- Q joins the old way (two positional arguments, no spot). The league has
 -- spots, so since 20261126000001 that waits for an admin.
 SELECT set_config('request.jwt.claims', '{"sub":"c0000000-0000-4000-8000-00000000000c","role":"authenticated","is_anonymous":false}', true);
 DO $$
 DECLARE r jsonb;
 BEGIN
-  r := public.join_league((SELECT v FROM inv_ctx WHERE k='code'), 15);
+  r := public.join_league((SELECT v FROM inv_ctx WHERE k='code'), 15, NULL, NULL, 2);
   INSERT INTO inv_smoke (name, ok, detail) VALUES ('join without a spot in a league with spots: a pending new request',
     (r->>'pending')::boolean AND r->>'kind' = 'new' AND r->>'request_id' IS NOT NULL, r::text);
 END $$;
@@ -397,7 +397,7 @@ SELECT set_config('request.jwt.claims', '{"sub":"c0000000-0000-4000-8000-0000000
 DO $$
 BEGIN
   PERFORM public.join_league((SELECT v FROM inv_ctx WHERE k='code'), NULL, NULL,
-                             (SELECT v::uuid FROM inv_ctx WHERE k='inv:Archived Later'));
+                             (SELECT v::uuid FROM inv_ctx WHERE k='inv:Archived Later'), 2);
   INSERT INTO inv_smoke (name, ok, detail) VALUES ('archived league refuses claiming a spot', false, 'no error');
 EXCEPTION WHEN others THEN
   INSERT INTO inv_smoke (name, ok, detail) VALUES ('archived league refuses claiming a spot',
@@ -409,7 +409,7 @@ RESET ROLE;
 INSERT INTO inv_smoke (name, ok, detail)
 SELECT 'join_league has exactly one signature, with the invitee parameter',
        count(*) = 1 AND bool_and(pg_get_function_identity_arguments(p.oid)
-         = 'p_code text, p_proposed_handicap numeric, p_display_name text, p_invitee uuid'),
+         = 'p_code text, p_proposed_handicap numeric, p_display_name text, p_invitee uuid, p_client integer'),
        string_agg(pg_get_function_identity_arguments(p.oid), ' | ')
   FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
  WHERE n.nspname = 'public' AND p.proname = 'join_league';
@@ -417,14 +417,14 @@ INSERT INTO inv_smoke (name, ok, detail)
 SELECT 'grants: anon previews and greets only; authenticated runs the rest',
        has_function_privilege('anon', 'public.get_league_invite_preview(text)', 'EXECUTE')
    AND has_function_privilege('anon', 'public.get_league_invitee(text, uuid)', 'EXECUTE')
-   AND NOT has_function_privilege('anon', 'public.join_league(text, numeric, text, uuid)', 'EXECUTE')
+   AND NOT has_function_privilege('anon', 'public.join_league(text, numeric, text, uuid, int)', 'EXECUTE')
    AND NOT has_function_privilege('anon', 'public.get_league_invitees(uuid)', 'EXECUTE')
    AND NOT has_function_privilege('anon', 'public.remove_league_invitee(uuid, uuid)', 'EXECUTE')
    AND NOT has_function_privilege('anon', 'public.create_league(text, date, date, int[], numeric, int, jsonb, int, text)', 'EXECUTE')
    AND NOT has_function_privilege('anon', 'public.get_league_by_code(text)', 'EXECUTE')
    AND NOT has_function_privilege('anon', 'public.league_open_invitees(uuid)', 'EXECUTE')
    AND NOT has_function_privilege('authenticated', 'public.league_open_invitees(uuid)', 'EXECUTE')
-   AND has_function_privilege('authenticated', 'public.join_league(text, numeric, text, uuid)', 'EXECUTE')
+   AND has_function_privilege('authenticated', 'public.join_league(text, numeric, text, uuid, int)', 'EXECUTE')
    AND has_function_privilege('authenticated', 'public.get_league_invitees(uuid)', 'EXECUTE')
    AND has_function_privilege('authenticated', 'public.remove_league_invitee(uuid, uuid)', 'EXECUTE')
    AND has_function_privilege('authenticated', 'public.get_league_invitee(text, uuid)', 'EXECUTE'),

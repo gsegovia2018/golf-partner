@@ -83,10 +83,10 @@ UPDATE public.league_invitees SET claimed_by = 'd1000000-0000-4000-8000-00000000
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claims', '{"sub":"d1000000-0000-4000-8000-000000000007","role":"authenticated","is_anonymous":false}', true);
 SELECT public.join_league((SELECT v FROM jr_ctx WHERE k='code'), NULL, NULL,
-                          (SELECT v::uuid FROM jr_ctx WHERE k='inv:Kiko Spot'));
+                          (SELECT v::uuid FROM jr_ctx WHERE k='inv:Kiko Spot'), 2);
 SELECT set_config('request.jwt.claims', '{"sub":"d1000000-0000-4000-8000-000000000009","role":"authenticated","is_anonymous":false}', true);
 SELECT public.join_league((SELECT v FROM jr_ctx WHERE k='code'), NULL, NULL,
-                          (SELECT v::uuid FROM jr_ctx WHERE k='inv:Xavi Spot'));
+                          (SELECT v::uuid FROM jr_ctx WHERE k='inv:Xavi Spot'), 2);
 
 -- O's history: two cards and a spot card already moved to O. K and K2 both
 -- have an October card (K2 has no membership: an earlier, left account).
@@ -216,6 +216,20 @@ SELECT 'open tells the admin: league_join_requested with kind, spot and request 
   FROM public.notifications
  WHERE user_id = 'd1000000-0000-4000-8000-00000000000a' AND type = 'league_join_requested'
    AND data->>'request_id' = (SELECT v FROM jr_ctx WHERE k='req:N');
+
+-- R sends the very same request again: refreshed quietly, no new log or notice.
+SELECT public.league_open_join_request((SELECT v::uuid FROM jr_ctx WHERE k='league'),
+         'd1000000-0000-4000-8000-000000000003', 'new', NULL, NULL, 40);
+INSERT INTO jr_smoke (name, ok, detail)
+SELECT 'an identical re-send keeps the request and logs and notifies nothing',
+       (SELECT count(*) FROM public.league_join_requests
+         WHERE league_id = (SELECT v::uuid FROM jr_ctx WHERE k='league')
+           AND user_id = 'd1000000-0000-4000-8000-000000000003') = 1
+   AND (SELECT count(*) FROM public.league_member_events
+         WHERE league_id = (SELECT v::uuid FROM jr_ctx WHERE k='league') AND kind = 'join_requested') = 7
+   AND (SELECT count(*) FROM public.notifications
+         WHERE type = 'league_join_requested' AND data->>'request_id' = (SELECT v FROM jr_ctx WHERE k='req:R')) = 1,
+       NULL;
 
 -- 3) Reading: admins only ------------------------------------------------------------------
 SET LOCAL ROLE authenticated;
@@ -410,6 +424,16 @@ SELECT 'approve new: request approved, join_approved logged, requester told (app
   FROM public.league_join_requests r WHERE r.id = (SELECT v::uuid FROM jr_ctx WHERE k='req:R');
 
 -- 7) Approve the reclaim: Pablo Spot moves from O to N -----------------------------------------
+-- O had paid the fee and has 3 extra strokes in the league Final: both move.
+UPDATE public.league_members SET fee_paid = true
+ WHERE league_id = (SELECT v::uuid FROM jr_ctx WHERE k='league')
+   AND user_id = 'd1000000-0000-4000-8000-000000000001';
+INSERT INTO public.tournaments (id, name, props, created_by)
+VALUES ('t_jr_final', 'Join Request Final', '{}'::jsonb, 'd1000000-0000-4000-8000-00000000000a');
+INSERT INTO public.league_finals (league_id, tournament_id, strokes)
+VALUES ((SELECT v::uuid FROM jr_ctx WHERE k='league'), 't_jr_final',
+        '{"d1000000-0000-4000-8000-000000000001": 3, "d1000000-0000-4000-8000-00000000000a": 0}'::jsonb);
+
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claims', '{"sub":"d1000000-0000-4000-8000-00000000000a","role":"authenticated","is_anonymous":false}', true);
 DO $$
@@ -449,17 +473,27 @@ SELECT 'reclaim: N is an active member on O''s 18 (not the 5 passed), set event 
  WHERE m.league_id = (SELECT v::uuid FROM jr_ctx WHERE k='league')
    AND m.user_id = 'd1000000-0000-4000-8000-000000000002';
 INSERT INTO jr_smoke (name, ok, detail)
+SELECT 'reclaim: the fee paid and the Final strokes move to N; others'' strokes stay',
+       (SELECT fee_paid FROM public.league_members
+         WHERE league_id = (SELECT v::uuid FROM jr_ctx WHERE k='league')
+           AND user_id = 'd1000000-0000-4000-8000-000000000002')
+   AND f.strokes = '{"d1000000-0000-4000-8000-000000000002": 3, "d1000000-0000-4000-8000-00000000000a": 0}'::jsonb,
+       f.strokes::text
+  FROM public.league_finals f WHERE f.league_id = (SELECT v::uuid FROM jr_ctx WHERE k='league');
+INSERT INTO jr_smoke (name, ok, detail)
 SELECT 'reclaim: O has left (left_at set, role member)',
        m.left_at IS NOT NULL AND m.role = 'member', concat_ws(' / ', m.role, m.left_at)
   FROM public.league_members m
  WHERE m.league_id = (SELECT v::uuid FROM jr_ctx WHERE k='league')
    AND m.user_id = 'd1000000-0000-4000-8000-000000000001';
 INSERT INTO jr_smoke (name, ok, detail)
-SELECT 'reclaim: member_transferred logged with from, to, spot_name, cards',
+SELECT 'reclaim: member_transferred logged with from, to, names, spot_name, cards, handicap',
        count(*) = 1
    AND bool_and(data->>'from' = 'd1000000-0000-4000-8000-000000000001'
                 AND data->>'to' = 'd1000000-0000-4000-8000-000000000002'
                 AND data->>'spot_name' = 'Pablo Spot' AND (data->>'cards')::int = 2
+                AND data->>'name' = 'Pablo New' AND data->>'from_name' = 'Pablo Spot'
+                AND (data->>'handicap')::numeric = 18
                 AND user_id = 'd1000000-0000-4000-8000-000000000002'
                 AND invitee_id = (SELECT v::uuid FROM jr_ctx WHERE k='inv:Pablo Spot')),
        string_agg(data::text, ' | ')

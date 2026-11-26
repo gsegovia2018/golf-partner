@@ -15,7 +15,8 @@
 -- who is already a member of Gate Spots (from before the gate); O an account
 -- that claims Pablo Spot; N an account reclaiming it (rejected); P an account joining
 -- Gate Spots without a spot (then taking Free Spot); Q an account joining
--- Gate Open; R an account with no request.
+-- Gate Open; R an account with no request (later an old app, p_client 1).
+-- O also leaves and picks their own spot again (a request).
 -- ============================================================================
 
 BEGIN;
@@ -80,7 +81,7 @@ SELECT set_config('request.jwt.claims', '{"sub":"d2000000-0000-4000-8000-0000000
 DO $$
 DECLARE v_hint text;
 BEGIN
-  PERFORM public.join_league((SELECT v FROM jg_ctx WHERE k='code2'), 12, 'Gus Guest');
+  PERFORM public.join_league((SELECT v FROM jg_ctx WHERE k='code2'), 12, 'Gus Guest', NULL, 2);
   INSERT INTO jg_smoke (name, ok, detail) VALUES ('a guest cannot join a league (no spots)', false, 'no error');
 EXCEPTION WHEN others THEN
   GET STACKED DIAGNOSTICS v_hint = PG_EXCEPTION_HINT;
@@ -91,7 +92,7 @@ DO $$
 DECLARE v_hint text;
 BEGIN
   PERFORM public.join_league((SELECT v FROM jg_ctx WHERE k='code'), NULL, NULL,
-                             (SELECT v::uuid FROM jg_ctx WHERE k='inv:Free Spot'));
+                             (SELECT v::uuid FROM jg_ctx WHERE k='inv:Free Spot'), 2);
   INSERT INTO jg_smoke (name, ok, detail) VALUES ('a guest cannot take a free spot', false, 'no error');
 EXCEPTION WHEN others THEN
   GET STACKED DIAGNOSTICS v_hint = PG_EXCEPTION_HINT;
@@ -103,7 +104,7 @@ SELECT set_config('request.jwt.claims', '{"sub":"d2000000-0000-4000-8000-0000000
 DO $$
 DECLARE r jsonb;
 BEGIN
-  r := public.join_league((SELECT v FROM jg_ctx WHERE k='code'), NULL, NULL);
+  r := public.join_league((SELECT v FROM jg_ctx WHERE k='code'), NULL, NULL, NULL, 2);
   INSERT INTO jg_smoke (name, ok, detail) VALUES ('a guest who is a member is still "in" (pending false)',
     r->>'league_id' = (SELECT v FROM jg_ctx WHERE k='league') AND (r->>'pending')::boolean = false, r::text);
 END $$;
@@ -122,7 +123,7 @@ DO $$
 DECLARE r jsonb;
 BEGIN
   r := public.join_league((SELECT v FROM jg_ctx WHERE k='code'), NULL, NULL,
-                          (SELECT v::uuid FROM jg_ctx WHERE k='inv:Pablo Spot'));
+                          (SELECT v::uuid FROM jg_ctx WHERE k='inv:Pablo Spot'), 2);
   INSERT INTO jg_smoke (name, ok, detail) VALUES ('a free spot: answered at once (pending false)',
     (r->>'pending')::boolean = false AND NOT r ? 'request_id', r::text);
 END $$;
@@ -131,7 +132,7 @@ SELECT set_config('request.jwt.claims', '{"sub":"d2000000-0000-4000-8000-0000000
 DO $$
 DECLARE r jsonb;
 BEGIN
-  r := public.join_league((SELECT v FROM jg_ctx WHERE k='code2'), 14);
+  r := public.join_league((SELECT v FROM jg_ctx WHERE k='code2'), 14, NULL, NULL, 2);
   INSERT INTO jg_smoke (name, ok, detail) VALUES ('no spot, league without spots: answered at once',
     (r->>'pending')::boolean = false AND NOT r ? 'request_id', r::text);
 END $$;
@@ -153,7 +154,7 @@ DO $$
 DECLARE r jsonb;
 BEGIN
   r := public.join_league((SELECT v FROM jg_ctx WHERE k='code'), NULL, 'Nacho',
-                          (SELECT v::uuid FROM jg_ctx WHERE k='inv:Pablo Spot'));
+                          (SELECT v::uuid FROM jg_ctx WHERE k='inv:Pablo Spot'), 2);
   INSERT INTO jg_ctx VALUES ('req:N', r->>'request_id');
   INSERT INTO jg_smoke (name, ok, detail) VALUES ('a claimed spot: pending reclaim request',
     (r->>'pending')::boolean AND r->>'kind' = 'reclaim' AND r->>'request_id' IS NOT NULL
@@ -164,7 +165,7 @@ SELECT set_config('request.jwt.claims', '{"sub":"d2000000-0000-4000-8000-0000000
 DO $$
 DECLARE r jsonb;
 BEGIN
-  r := public.join_league((SELECT v FROM jg_ctx WHERE k='code'), 22);
+  r := public.join_league((SELECT v FROM jg_ctx WHERE k='code'), 22, NULL, NULL, 2);
   INSERT INTO jg_ctx VALUES ('req:P', r->>'request_id');
   INSERT INTO jg_smoke (name, ok, detail) VALUES ('no spot, league with spots: pending new request',
     (r->>'pending')::boolean AND r->>'kind' = 'new' AND r->>'request_id' IS NOT NULL, r::text);
@@ -337,13 +338,117 @@ SELECT 'no card was stored for the guest member',
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claims', '{"sub":"d2000000-0000-4000-8000-000000000005","role":"authenticated","is_anonymous":false}', true);
 SELECT public.join_league((SELECT v FROM jg_ctx WHERE k='code'), NULL, NULL,
-                          (SELECT v::uuid FROM jg_ctx WHERE k='inv:Free Spot'));
+                          (SELECT v::uuid FROM jg_ctx WHERE k='inv:Free Spot'), 2);
 RESET ROLE;
 INSERT INTO jg_smoke (name, ok, detail)
 SELECT 'P took Free Spot: member at once, the pending request cancelled',
        public.league_is_member((SELECT v::uuid FROM jg_ctx WHERE k='league'), 'd2000000-0000-4000-8000-000000000005')
    AND (SELECT status FROM public.league_join_requests WHERE id = (SELECT v::uuid FROM jg_ctx WHERE k='req:P')) = 'cancelled',
        (SELECT status FROM public.league_join_requests WHERE id = (SELECT v::uuid FROM jg_ctx WHERE k='req:P'));
+
+-- 8b) Leaving keeps the spot; picking it again asks the admin ------------------------------
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims', '{"sub":"d2000000-0000-4000-8000-000000000003","role":"authenticated","is_anonymous":false}', true);
+SELECT public.leave_league((SELECT v::uuid FROM jg_ctx WHERE k='league'));
+DO $$
+DECLARE r jsonb;
+BEGIN
+  r := public.join_league((SELECT v FROM jg_ctx WHERE k='code'), 18, NULL,
+                          (SELECT v::uuid FROM jg_ctx WHERE k='inv:Pablo Spot'), 2);
+  INSERT INTO jg_ctx VALUES ('req:O', r->>'request_id');
+  INSERT INTO jg_smoke (name, ok, detail) VALUES ('a member who left and picks their own spot gets a new request',
+    (r->>'pending')::boolean AND r->>'kind' = 'new' AND r->>'request_id' IS NOT NULL, r::text);
+  -- The same request again: one row, one log entry, one notice.
+  PERFORM public.join_league((SELECT v FROM jg_ctx WHERE k='code'), 18, NULL,
+                             (SELECT v::uuid FROM jg_ctx WHERE k='inv:Pablo Spot'), 2);
+END $$;
+RESET ROLE;
+INSERT INTO jg_smoke (name, ok, detail)
+SELECT 'O is not back yet; the spot is still O''s; the re-send logged and notified nothing new',
+       NOT public.league_is_member((SELECT v::uuid FROM jg_ctx WHERE k='league'), 'd2000000-0000-4000-8000-000000000003')
+   AND (SELECT claimed_by FROM public.league_invitees
+         WHERE id = (SELECT v::uuid FROM jg_ctx WHERE k='inv:Pablo Spot')) = 'd2000000-0000-4000-8000-000000000003'
+   AND (SELECT count(*) FROM public.league_member_events
+         WHERE league_id = (SELECT v::uuid FROM jg_ctx WHERE k='league') AND kind = 'join_requested'
+           AND user_id = 'd2000000-0000-4000-8000-000000000003') = 1
+   AND (SELECT count(*) FROM public.notifications
+         WHERE type = 'league_join_requested' AND data->>'request_id' = (SELECT v FROM jg_ctx WHERE k='req:O')) = 1,
+       NULL;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims', '{"sub":"d2000000-0000-4000-8000-00000000000a","role":"authenticated","is_anonymous":false}', true);
+SELECT public.decide_league_join_request((SELECT v::uuid FROM jg_ctx WHERE k='req:O'), true);
+RESET ROLE;
+INSERT INTO jg_smoke (name, ok, detail)
+SELECT 'approved: O is back on the same member row and still holds the spot',
+       public.league_is_member((SELECT v::uuid FROM jg_ctx WHERE k='league'), 'd2000000-0000-4000-8000-000000000003')
+   AND (SELECT claimed_by FROM public.league_invitees
+         WHERE id = (SELECT v::uuid FROM jg_ctx WHERE k='inv:Pablo Spot')) = 'd2000000-0000-4000-8000-000000000003'
+   AND (SELECT count(*) FROM public.league_members
+         WHERE league_id = (SELECT v::uuid FROM jg_ctx WHERE k='league')
+           AND user_id = 'd2000000-0000-4000-8000-000000000003') = 1,
+       NULL;
+
+-- 8c) An app from before the gate (p_client omitted = 1) ---------------------------------------
+-- A spot an old app can still take at once.
+INSERT INTO public.league_invitees (league_id, name, handicap, created_by)
+VALUES ((SELECT v::uuid FROM jg_ctx WHERE k='league'), 'Old App Spot', 16, 'd2000000-0000-4000-8000-00000000000a');
+INSERT INTO jg_ctx SELECT 'inv:Old App Spot', id::text FROM public.league_invitees
+ WHERE league_id = (SELECT v::uuid FROM jg_ctx WHERE k='league') AND name = 'Old App Spot';
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims', '{"sub":"d2000000-0000-4000-8000-000000000001","role":"authenticated","is_anonymous":true}', true);
+DO $$
+DECLARE v_hint text;
+BEGIN
+  PERFORM public.join_league((SELECT v FROM jg_ctx WHERE k='code2'), 12, 'Gus Guest');
+  INSERT INTO jg_smoke (name, ok, detail) VALUES ('old app, guest: update_required', false, 'no error');
+EXCEPTION WHEN others THEN
+  GET STACKED DIAGNOSTICS v_hint = PG_EXCEPTION_HINT;
+  INSERT INTO jg_smoke (name, ok, detail) VALUES ('old app, guest: update_required',
+    SQLSTATE = 'P0001' AND v_hint = 'update_required'
+      AND SQLERRM = 'Actualiza la app para unirte a esta liga. Update the app to join this league.', SQLERRM);
+END $$;
+SELECT set_config('request.jwt.claims', '{"sub":"d2000000-0000-4000-8000-000000000007","role":"authenticated","is_anonymous":false}', true);
+DO $$
+DECLARE v_hint text;
+BEGIN
+  PERFORM public.join_league((SELECT v FROM jg_ctx WHERE k='code'), 20);
+  INSERT INTO jg_smoke (name, ok, detail) VALUES ('old app, no spot in a league with spots: update_required', false, 'no error');
+EXCEPTION WHEN others THEN
+  GET STACKED DIAGNOSTICS v_hint = PG_EXCEPTION_HINT;
+  INSERT INTO jg_smoke (name, ok, detail) VALUES ('old app, no spot in a league with spots: update_required',
+    SQLSTATE = 'P0001' AND v_hint = 'update_required', SQLERRM);
+END $$;
+DO $$
+DECLARE v_hint text;
+BEGIN
+  PERFORM public.join_league((SELECT v FROM jg_ctx WHERE k='code'), NULL, NULL,
+                             (SELECT v::uuid FROM jg_ctx WHERE k='inv:Pablo Spot'));
+  INSERT INTO jg_smoke (name, ok, detail) VALUES ('old app, a claimed spot: update_required', false, 'no error');
+EXCEPTION WHEN others THEN
+  GET STACKED DIAGNOSTICS v_hint = PG_EXCEPTION_HINT;
+  INSERT INTO jg_smoke (name, ok, detail) VALUES ('old app, a claimed spot: update_required',
+    SQLSTATE = 'P0001' AND v_hint = 'update_required', SQLERRM);
+END $$;
+DO $$
+DECLARE r jsonb;
+BEGIN
+  r := public.join_league((SELECT v FROM jg_ctx WHERE k='code2'), 21);
+  INSERT INTO jg_smoke (name, ok, detail) VALUES ('old app, a league without spots: joins at once',
+    r->>'league_id' = (SELECT v FROM jg_ctx WHERE k='league2') AND NOT (r->>'pending')::boolean, r::text);
+  r := public.join_league((SELECT v FROM jg_ctx WHERE k='code'), NULL, NULL,
+                          (SELECT v::uuid FROM jg_ctx WHERE k='inv:Old App Spot'));
+  INSERT INTO jg_smoke (name, ok, detail) VALUES ('old app, a free spot: joins at once',
+    r->>'league_id' = (SELECT v FROM jg_ctx WHERE k='league') AND NOT (r->>'pending')::boolean, r::text);
+END $$;
+RESET ROLE;
+INSERT INTO jg_smoke (name, ok, detail)
+SELECT 'old app refusals wrote nothing; its free spot is a membership',
+       NOT EXISTS (SELECT 1 FROM public.league_join_requests WHERE user_id = 'd2000000-0000-4000-8000-000000000007')
+   AND NOT EXISTS (SELECT 1 FROM public.league_members WHERE user_id = 'd2000000-0000-4000-8000-000000000001')
+   AND public.league_is_member((SELECT v::uuid FROM jg_ctx WHERE k='league'), 'd2000000-0000-4000-8000-000000000007')
+   AND (SELECT claimed_by FROM public.league_invitees
+         WHERE id = (SELECT v::uuid FROM jg_ctx WHERE k='inv:Old App Spot')) = 'd2000000-0000-4000-8000-000000000007',
+       NULL;
 
 -- 9) Grants -------------------------------------------------------------------------------
 INSERT INTO jg_smoke (name, ok, detail)
@@ -357,8 +462,8 @@ SELECT 'grants: pending board for authenticated only; internals for nobody; publ
    AND has_function_privilege('anon', 'public.get_public_league_board(text)', 'EXECUTE')
    AND has_function_privilege('anon', 'public.get_league_invite_preview(text)', 'EXECUTE')
    AND has_function_privilege('anon', 'public.get_league_invitee(text, uuid)', 'EXECUTE')
-   AND NOT has_function_privilege('anon', 'public.join_league(text, numeric, text, uuid)', 'EXECUTE')
-   AND has_function_privilege('authenticated', 'public.join_league(text, numeric, text, uuid)', 'EXECUTE'),
+   AND NOT has_function_privilege('anon', 'public.join_league(text, numeric, text, uuid, int)', 'EXECUTE')
+   AND has_function_privilege('authenticated', 'public.join_league(text, numeric, text, uuid, int)', 'EXECUTE'),
        NULL;
 
 -- Verdict ------------------------------------------------------------------------------------

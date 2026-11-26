@@ -71,7 +71,7 @@ END $$;
 
 DO $$
 BEGIN
-  PERFORM public.join_league((SELECT v FROM join_ctx WHERE k='code'), 18, 'Sneaky');
+  PERFORM public.join_league((SELECT v FROM join_ctx WHERE k='code'), 18, 'Sneaky', NULL, 2);
   INSERT INTO join_smoke (name, ok, detail) VALUES ('anon (no session) cannot join_league', false, 'no error');
 EXCEPTION WHEN others THEN
   INSERT INTO join_smoke (name, ok, detail) VALUES ('anon (no session) cannot join_league', SQLSTATE = '42501', SQLERRM);
@@ -96,11 +96,11 @@ BEGIN
   FOREACH v_args IN ARRAY ARRAY['none', 'blank', 'named'] LOOP
     BEGIN
       IF v_args = 'none' THEN
-        PERFORM public.join_league((SELECT v FROM join_ctx WHERE k='code'), 18);
+        PERFORM public.join_league((SELECT v FROM join_ctx WHERE k='code'), 18, NULL, NULL, 2);
       ELSIF v_args = 'blank' THEN
-        PERFORM public.join_league((SELECT v FROM join_ctx WHERE k='code'), 18, '   ');
+        PERFORM public.join_league((SELECT v FROM join_ctx WHERE k='code'), 18, '   ', NULL, 2);
       ELSE
-        PERFORM public.join_league((SELECT v FROM join_ctx WHERE k='code'), 31, '  Lucia Guest ');
+        PERFORM public.join_league((SELECT v FROM join_ctx WHERE k='code'), 31, '  Lucia Guest ', NULL, 2);
       END IF;
       v_bad := v_bad + 1;
     EXCEPTION WHEN others THEN
@@ -115,13 +115,13 @@ END $$;
 -- 3) real accounts -----------------------------------------------------------------
 -- R: blank name, no name passed -> still allowed (only guests need one).
 SELECT set_config('request.jwt.claims', '{"sub":"b0000000-0000-4000-8000-00000000000c","role":"authenticated","is_anonymous":false}', true);
-SELECT public.join_league((SELECT v FROM join_ctx WHERE k='code'), 20);
+SELECT public.join_league((SELECT v FROM join_ctx WHERE k='code'), 20, NULL, NULL, 2);
 -- L: blank name, passes one with spaces and a handicap over the cap.
 SELECT set_config('request.jwt.claims', '{"sub":"b0000000-0000-4000-8000-00000000000e","role":"authenticated","is_anonymous":false}', true);
-SELECT public.join_league((SELECT v FROM join_ctx WHERE k='code'), 31, '  Lucia Real ');
+SELECT public.join_league((SELECT v FROM join_ctx WHERE k='code'), 31, '  Lucia Real ', NULL, 2);
 -- N: has a name; a passed name must not overwrite it.
 SELECT set_config('request.jwt.claims', '{"sub":"b0000000-0000-4000-8000-00000000000d","role":"authenticated","is_anonymous":false}', true);
-SELECT public.join_league((SELECT v FROM join_ctx WHERE k='code'), NULL, 'Someone Else');
+SELECT public.join_league((SELECT v FROM join_ctx WHERE k='code'), NULL, 'Someone Else', NULL, 2);
 
 RESET ROLE;
 INSERT INTO join_smoke (name, ok, detail)
@@ -147,15 +147,15 @@ SELECT 'a real account''s existing name is not overwritten',
 INSERT INTO join_smoke (name, ok, detail)
 SELECT 'join_league has exactly one signature, with the name and invitee parameters',
        count(*) = 1 AND bool_and(pg_get_function_identity_arguments(p.oid)
-         = 'p_code text, p_proposed_handicap numeric, p_display_name text, p_invitee uuid'),
+         = 'p_code text, p_proposed_handicap numeric, p_display_name text, p_invitee uuid, p_client integer'),
        string_agg(pg_get_function_identity_arguments(p.oid), ' | ')
   FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
  WHERE n.nspname = 'public' AND p.proname = 'join_league';
 INSERT INTO join_smoke (name, ok, detail)
 SELECT 'grants: anon previews but cannot join; authenticated can do both',
        has_function_privilege('anon', 'public.get_league_invite_preview(text)', 'EXECUTE')
-   AND NOT has_function_privilege('anon', 'public.join_league(text, numeric, text, uuid)', 'EXECUTE')
-   AND has_function_privilege('authenticated', 'public.join_league(text, numeric, text, uuid)', 'EXECUTE')
+   AND NOT has_function_privilege('anon', 'public.join_league(text, numeric, text, uuid, int)', 'EXECUTE')
+   AND has_function_privilege('authenticated', 'public.join_league(text, numeric, text, uuid, int)', 'EXECUTE')
    AND has_function_privilege('authenticated', 'public.get_league_invite_preview(text)', 'EXECUTE'),
        NULL;
 

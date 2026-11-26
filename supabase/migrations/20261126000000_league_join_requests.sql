@@ -24,7 +24,9 @@
 --    internal. join_league will call it (not in this migration). It
 --    validates, upserts the user's pending request (a second call replaces
 --    kind, spot and handicap), logs 'join_requested' and tells every active
---    admin (league_join_requested).
+--    admin (league_join_requested) — only when the request is new or its
+--    kind or spot changed: an identical re-send just refreshes name and
+--    handicap, quietly.
 --
 -- 3) get_league_join_requests(league) — admins: the pending requests, and for
 --    a reclaim who holds the spot now (name, cards in this league, league
@@ -44,6 +46,13 @@
 --      the claim trigger only fires on NULL -> user, so the spot's held cards
 --      are not moved twice; the old account leaves (left_at, role 'member')
 --      and its marker requests / open votes end (league_member_cleanup).
+--      What else is the player's moves too: fee_paid, and their extra strokes
+--      in the league Final (league_finals.strokes, keyed by user id) when the
+--      target has none. Left with the old account, as history: handicap
+--      events, closed votes and ballots, marker / confirmer / approver ids on
+--      other players' cards, card and member events. The 'member_transferred'
+--      event carries name, from_name and handicap: Members reads it as the
+--      new holder's claim (with Release) and words it as a transfer.
 --    It refuses, changing nothing: 'card_conflict' (both accounts have a card
 --    taking the same month), 'spot_changed' (the spot was released or
 --    re-claimed since the request), 'last_admin' (the old account is the only
@@ -108,6 +117,7 @@ DECLARE
   v_i     public.league_invitees%ROWTYPE;
   v_name  text := NULLIF(btrim(COALESCE(p_display_name, '')), '');
   v_id    uuid;
+  v_prev  public.league_join_requests%ROWTYPE;
 BEGIN
   IF p_user IS NULL THEN
     RAISE EXCEPTION 'Must be signed in' USING ERRCODE = '42501';
@@ -139,6 +149,19 @@ BEGIN
     IF v_i.claimed_by = p_user THEN
       RAISE EXCEPTION 'That spot is already yours.' USING ERRCODE = 'P0001', HINT = 'own_spot';
     END IF;
+  END IF;
+
+  -- The same request again (same kind and spot): refresh it, tell nobody.
+  SELECT * INTO v_prev FROM public.league_join_requests
+   WHERE league_id = p_league AND user_id = p_user AND status = 'pending'
+     FOR UPDATE;
+  IF FOUND AND v_prev.kind = p_kind
+     AND v_prev.invitee_id IS NOT DISTINCT FROM (CASE WHEN p_kind = 'reclaim' THEN v_i.id END) THEN
+    UPDATE public.league_join_requests
+       SET display_name = v_name, proposed_handicap = p_proposed_handicap,
+           spot_holder = CASE WHEN p_kind = 'reclaim' THEN v_i.claimed_by END
+     WHERE id = v_prev.id;
+    RETURN v_prev.id;
   END IF;
 
   INSERT INTO public.league_join_requests AS r
@@ -369,11 +392,12 @@ BEGIN
     UPDATE public.league_members
        SET joined_at = CASE WHEN joined_at IS NULL OR left_at IS NOT NULL THEN now() ELSE joined_at END,
            left_at = NULL,
-           league_handicap = COALESCE(v_hcp, league_handicap)
+           league_handicap = COALESCE(v_hcp, league_handicap),
+           fee_paid = fee_paid OR COALESCE(v_from.fee_paid, false)
      WHERE league_id = p_league AND user_id = p_to;
   ELSE
-    INSERT INTO public.league_members (league_id, user_id, role, league_handicap, joined_at)
-    VALUES (p_league, p_to, 'member', v_hcp, now());
+    INSERT INTO public.league_members (league_id, user_id, role, league_handicap, fee_paid, joined_at)
+    VALUES (p_league, p_to, 'member', v_hcp, COALESCE(v_from.fee_paid, false), now());
     v_to_hcp := NULL;
   END IF;
   IF v_hcp IS NOT NULL THEN
@@ -388,8 +412,13 @@ BEGIN
   UPDATE public.league_spot_cards SET moved_to = p_to
    WHERE league_id = p_league AND moved_to = p_from;
 
+  -- The Final's extra strokes are the player's (keyed by user id).
+  UPDATE public.league_finals
+     SET strokes = (strokes - p_from::text) || jsonb_build_object(p_to::text, strokes -> p_from::text)
+   WHERE league_id = p_league AND strokes ? p_from::text AND NOT strokes ? p_to::text;
+
   -- claimed_by user -> user: the claim trigger (NULL -> user) does not run.
-  UPDATE public.league_invitees SET claimed_by = p_to
+  UPDATE public.league_invitees SET claimed_by = p_to, claimed_at = now()
    WHERE id = p_invitee AND claimed_by = p_from;
 
   IF v_from_on THEN
@@ -400,7 +429,10 @@ BEGIN
 
   INSERT INTO public.league_member_events (league_id, kind, user_id, invitee_id, actor_user_id, data)
   VALUES (p_league, 'member_transferred', p_to, p_invitee, p_actor,
-          jsonb_build_object('from', p_from, 'to', p_to, 'spot_name', v_i.name, 'cards', v_cards));
+          jsonb_build_object('from', p_from, 'to', p_to, 'spot_name', v_i.name, 'cards', v_cards,
+                             'name', public.league_user_name(p_to),
+                             'from_name', public.league_user_name(p_from),
+                             'handicap', v_hcp));
 
   RETURN v_cards;
 END;

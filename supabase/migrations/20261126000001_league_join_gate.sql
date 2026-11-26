@@ -25,13 +25,23 @@
 --    - p_invitee claimed by someone else: a 'reclaim' request instead of
 --      "Someone already joined as %." (league_open_join_request);
 --    - no p_invitee, not an active member, the league has spots: a 'new'
---      request. Someone who left or was removed comes back this way too.
+--      request. Someone who left or was removed comes back this way too,
+--      also when they pick the spot they still hold (leaving and removal keep
+--      claimed_by): a 'new' request, and on approval their member row comes
+--      back with the spot still theirs.
 --      An admin-invited friend (member row with joined_at NULL, not left)
 --      was already let in by the admin and joins at once, as today;
 --    - a pending answer is {league_id, pending: true, request_id, kind} and
 --      writes no member row (the profile name is still saved);
 --    - every other answer gains pending: false, and a join that does go
---      through closes the caller's own pending request there ('cancelled').
+--      through closes the caller's own pending request there ('cancelled');
+--    - p_client (new, DEFAULT 1): the app sends 2. Installed bundles from
+--      before this gate omit it (PostgREST calls by named args), and would
+--      misread a refusal or a pending answer; for them every place the gate
+--      refuses a guest or opens a request raises P0001 'update_required'
+--      with a message in both languages (they print the raw message). A free
+--      spot and a league without spots still join at once for them. The old
+--      4-argument signature is dropped so there is no overload.
 --
 -- 2) Previews list every spot as {id, name, claimed} (league_invitee_list),
 --    so a player whose old account holds their spot can find it and reclaim
@@ -81,9 +91,10 @@ REVOKE EXECUTE ON FUNCTION public.league_invitee_list(uuid) FROM PUBLIC, anon, a
 -- 2) join_league ----------------------------------------------------------------------
 
 -- Body of 20261016000000 plus the gate (see the header).
+DROP FUNCTION IF EXISTS public.join_league(text, numeric, text, uuid);
 CREATE OR REPLACE FUNCTION public.join_league(
   p_code text, p_proposed_handicap numeric DEFAULT NULL, p_display_name text DEFAULT NULL,
-  p_invitee uuid DEFAULT NULL
+  p_invitee uuid DEFAULT NULL, p_client int DEFAULT 1
 ) RETURNS jsonb
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -102,6 +113,7 @@ DECLARE
   v_new     numeric(4,1);
   v_found   boolean;
   v_member  boolean;
+  v_invited boolean;            -- an admin-invited friend (joined_at NULL, not left)
   v_pending text;               -- 'new' | 'reclaim' when this call asks instead
   v_req     uuid;
 BEGIN
@@ -118,8 +130,15 @@ BEGIN
   END IF;
 
   v_member := public.league_is_member(v_l.id, v_uid);
+  v_invited := EXISTS (SELECT 1 FROM public.league_members
+                        WHERE league_id = v_l.id AND user_id = v_uid
+                          AND joined_at IS NULL AND left_at IS NULL);
   -- D1: a league admits accounts only.
   IF v_anon AND NOT v_member THEN
+    IF COALESCE(p_client, 1) < 2 THEN
+      RAISE EXCEPTION 'Actualiza la app para unirte a esta liga. Update the app to join this league.'
+        USING ERRCODE = 'P0001', HINT = 'update_required';
+    END IF;
     RAISE EXCEPTION 'You need an account to play in a league.'
       USING ERRCODE = 'P0001', HINT = 'account_required';
   END IF;
@@ -147,18 +166,24 @@ BEGIN
       END IF;
       v_claim := true;
       v_spot  := LEAST(v_i.handicap, v_l.handicap_cap);
+    ELSIF NOT v_member AND NOT v_invited THEN
+      -- My own spot, but I left or was removed: back in through an admin.
+      v_pending := 'new';
     END IF;
     -- A guest is named after the spot unless they typed a name.
     IF v_anon AND v_name IS NULL AND v_pending IS NULL THEN
       v_name := v_i.name;
     END IF;
-  ELSIF NOT v_member
-        AND EXISTS (SELECT 1 FROM public.league_invitees WHERE league_id = v_l.id)
-        AND NOT EXISTS (SELECT 1 FROM public.league_members
-                         WHERE league_id = v_l.id AND user_id = v_uid
-                           AND joined_at IS NULL AND left_at IS NULL) THEN
+  ELSIF NOT v_member AND NOT v_invited
+        AND EXISTS (SELECT 1 FROM public.league_invitees WHERE league_id = v_l.id) THEN
     -- D4: a league with reserved spots lets newcomers in through an admin.
     v_pending := 'new';
+  END IF;
+
+  -- An app from before the gate can't show a request: it is told to update.
+  IF v_pending IS NOT NULL AND COALESCE(p_client, 1) < 2 THEN
+    RAISE EXCEPTION 'Actualiza la app para unirte a esta liga. Update the app to join this league.'
+      USING ERRCODE = 'P0001', HINT = 'update_required';
   END IF;
 
   IF v_name IS NOT NULL THEN
@@ -518,8 +543,8 @@ $$;
 -- CREATE OR REPLACE keeps the grants of join_league, the previews, the spot
 -- read and the public board; repeated here so a re-run leaves them as intended.
 
-REVOKE EXECUTE ON FUNCTION public.join_league(text, numeric, text, uuid) FROM PUBLIC, anon;
-GRANT  EXECUTE ON FUNCTION public.join_league(text, numeric, text, uuid) TO authenticated;
+REVOKE EXECUTE ON FUNCTION public.join_league(text, numeric, text, uuid, int) FROM PUBLIC, anon;
+GRANT  EXECUTE ON FUNCTION public.join_league(text, numeric, text, uuid, int) TO authenticated;
 REVOKE EXECUTE ON FUNCTION public.get_league_by_code(text) FROM PUBLIC, anon;
 GRANT  EXECUTE ON FUNCTION public.get_league_by_code(text) TO authenticated;
 REVOKE EXECUTE ON FUNCTION public.get_league_invite_preview(text) FROM PUBLIC;

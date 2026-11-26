@@ -139,7 +139,7 @@ SELECT 'a month the member already has stays on the spot',
 SELECT set_config('request.jwt.claims', '{"sub":"d0000000-0000-4000-8000-00000000000b","role":"authenticated","is_anonymous":false}', true);
 SET LOCAL ROLE authenticated;
 SELECT public.join_league((SELECT v FROM spot_ctx WHERE k='code'), NULL, NULL,
-  (SELECT v FROM spot_ctx WHERE k='spot')::uuid);
+  (SELECT v FROM spot_ctx WHERE k='spot')::uuid, 2);
 RESET ROLE;
 
 INSERT INTO spot_smoke (name, ok, detail)
