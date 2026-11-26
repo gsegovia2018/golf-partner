@@ -357,6 +357,22 @@ describe('LeagueMembersScreen', () => {
       expect(store.decideLeagueJoinRequest).toHaveBeenCalledWith('R2', true, 30);
     });
 
+    test('an empty or invalid handicap blocks Approve and says why', async () => {
+      store.getLeague.mockResolvedValue(snapshot());
+      store.listLeagueJoinRequests.mockResolvedValue([{ ...NEW, proposedHandicap: null }]);
+      const { getByText, getByLabelText } = renderScreen();
+      await waitFor(() => getByText('REQUESTS · 1'));
+      expect(getByText('Enter your handicap')).toBeTruthy();
+      fireEvent.press(getByText('Approve'));
+      fireEvent.changeText(getByLabelText('Proposed handicap, Carlos Méndez'), 'abc');
+      expect(getByText('Enter a number like 18.4')).toBeTruthy();
+      fireEvent.press(getByText('Approve'));
+      expect(store.decideLeagueJoinRequest).not.toHaveBeenCalled();
+      fireEvent.changeText(getByLabelText('Proposed handicap, Carlos Méndez'), '21');
+      fireEvent.press(getByText('Approve'));
+      await waitFor(() => expect(store.decideLeagueJoinRequest).toHaveBeenCalledWith('R2', true, 21));
+    });
+
     test('reject sends no handicap and shows no notice', async () => {
       store.getLeague.mockResolvedValue(snapshot());
       store.listLeagueJoinRequests.mockResolvedValue([NEW]);

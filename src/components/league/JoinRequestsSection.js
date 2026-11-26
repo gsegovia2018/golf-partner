@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator,
 } from 'react-native';
@@ -12,7 +12,8 @@ import StatusChip from './StatusChip';
 // with what approving it does and «Rechazar» / «Aprobar». A reclaim says
 // which account holds the spot now (and if it is a guest) and what moves; a
 // new player's proposed handicap is editable, capped like the handicap sheet,
-// and sent with «Aprobar». A refusal prints under its block.
+// and sent with «Aprobar», which waits for a valid number (the field shows
+// why, in the join form's error style). A refusal prints under its block.
 export default function JoinRequestsSection({
   requests, handicapCap, busyId = null, errors = {}, disabled = false, onDecide,
 }) {
@@ -48,13 +49,20 @@ function RequestBlock({
   const { theme } = useTheme();
   const t = useT();
   const reclaim = r.kind === 'reclaim';
-  const [hcpText, setHcpText] = useState(r.proposedHandicap == null ? '' : String(r.proposedHandicap));
+  const proposedText = r.proposedHandicap == null ? '' : String(r.proposedHandicap);
+  const [hcpText, setHcpText] = useState(proposedText);
+  // The player sent another figure meanwhile: start from theirs again.
+  useEffect(() => { setHcpText(proposedText); }, [proposedText]);
   const movedHcp = r.holder?.handicap ?? r.spotHandicap;
   const cards = r.holder?.cards ?? 0;
   const name = r.name ?? r.spotName ?? '';
   const off = busy || locked;
+  const hcp = reclaim ? null : parseMemberHandicap(hcpText, handicapCap);
+  const hcpError = reclaim || hcp != null ? null
+    : t(hcpText.trim() === '' ? 'league.join.hcpLabelEnter' : 'league.join.hcpLabelNumber');
+  const approveOff = off || !!hcpError;
 
-  const approve = () => onDecide(r, true, reclaim ? null : parseMemberHandicap(hcpText, handicapCap));
+  const approve = () => { if (!hcpError) onDecide(r, true, hcp); };
 
   return (
     <View style={[s.block, !last && s.divider]}>
@@ -82,7 +90,7 @@ function RequestBlock({
             <>
               <Text style={s.sub}>{t('league.members.proposedHcp')}</Text>
               <TextInput
-                style={s.hcpInput}
+                style={[s.hcpInput, !!hcpError && s.hcpInputError]}
                 value={hcpText}
                 onChangeText={setHcpText}
                 keyboardType="decimal-pad"
@@ -93,6 +101,7 @@ function RequestBlock({
                 editable={!off}
                 accessibilityLabel={`${t('league.members.proposedHcp')}, ${name}`}
               />
+              {!!hcpError && <Text style={s.fieldError}>{hcpError}</Text>}
             </>
           )}
         </View>
@@ -109,12 +118,12 @@ function RequestBlock({
           <Text style={s.noText}>{t('league.members.reject')}</Text>
         </TouchableOpacity>
         <TouchableOpacity
-          style={[s.btn, s.yes, off && s.off]}
+          style={[s.btn, s.yes, approveOff && s.off]}
           onPress={approve}
-          disabled={off}
+          disabled={approveOff}
           activeOpacity={0.8}
           accessibilityRole="button"
-          accessibilityState={{ disabled: off, busy }}
+          accessibilityState={{ disabled: approveOff, busy }}
         >
           {busy ? <ActivityIndicator color={theme.text.inverse} /> : <Text style={s.yesText}>{t('league.members.approve')}</Text>}
         </TouchableOpacity>
@@ -147,6 +156,9 @@ function makeStyles(theme) {
       borderRadius: 10, borderWidth: 1, borderColor: theme.border.default, paddingVertical: 8, paddingHorizontal: 12,
       fontSize: 16, fontFamily: 'PlusJakartaSans-Bold', textAlign: 'center',
     },
+    hcpInputError: { borderColor: theme.destructive },
+    // LabeledField's error line (GuestIdentityFields).
+    fieldError: { fontFamily: 'PlusJakartaSans-Medium', color: theme.destructive, fontSize: 12, marginTop: 6, marginLeft: 2 },
     error: { fontFamily: 'PlusJakartaSans-SemiBold', color: theme.destructive, fontSize: 12, lineHeight: 17, marginTop: 10 },
     btns: { flexDirection: 'row', gap: 10, marginTop: 12 },
     btn: { flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 12, paddingVertical: 12 },
