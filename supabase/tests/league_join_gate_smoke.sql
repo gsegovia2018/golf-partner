@@ -1,0 +1,342 @@
+-- ============================================================================
+-- Smoke test for 20261126000001_league_join_gate.sql (run after
+-- 20261126000000_league_join_requests.sql): accounts only, admin approval in
+-- leagues with reserved spots, every spot in the previews, the guest card
+-- guard, and the pending board.
+--
+-- Same conventions as league_invitees_smoke.sql: plain SQL, one row per check
+-- in the temp table `jg_smoke`, a final DO block RAISEs listing every failure,
+-- and the whole run is one transaction ending in ROLLBACK.
+--
+--   psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/league_join_gate_smoke.sql
+--
+-- Cast: A Ana Admin; two leagues by A: "Gate Spots" (spots "Pablo Spot" and
+-- "Free Spot") and "Gate Open" (no spots). G a guest, not a member; H a guest
+-- who is already a member of Gate Spots (from before the gate); O an account
+-- that claims Pablo Spot; N an account reclaiming it; P an account joining
+-- Gate Spots without a spot (then taking Free Spot); Q an account joining
+-- Gate Open; R an account with no request.
+-- ============================================================================
+
+BEGIN;
+
+CREATE TEMP TABLE jg_smoke (seq serial, name text, ok boolean, detail text) ON COMMIT DROP;
+CREATE TEMP TABLE jg_ctx (k text PRIMARY KEY, v text) ON COMMIT DROP;
+GRANT ALL ON jg_smoke, jg_ctx TO authenticated, anon;
+GRANT USAGE ON SEQUENCE jg_smoke_seq_seq TO authenticated, anon;
+
+INSERT INTO auth.users (id, instance_id, aud, role, email, is_anonymous, created_at, updated_at)
+SELECT u.id::uuid, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated',
+       u.email, u.anon, now(), now()
+  FROM (VALUES ('d2000000-0000-4000-8000-00000000000a', 'jg-smoke-a@example.invalid', false),
+               ('d2000000-0000-4000-8000-000000000001', NULL,                         true),
+               ('d2000000-0000-4000-8000-000000000002', NULL,                         true),
+               ('d2000000-0000-4000-8000-000000000003', 'jg-smoke-o@example.invalid', false),
+               ('d2000000-0000-4000-8000-000000000004', 'jg-smoke-n@example.invalid', false),
+               ('d2000000-0000-4000-8000-000000000005', 'jg-smoke-p@example.invalid', false),
+               ('d2000000-0000-4000-8000-000000000006', 'jg-smoke-q@example.invalid', false),
+               ('d2000000-0000-4000-8000-000000000007', 'jg-smoke-r@example.invalid', false)) u(id, email, anon);
+
+INSERT INTO public.profiles (user_id, display_name)
+VALUES ('d2000000-0000-4000-8000-00000000000a', 'Ana Admin'),
+       ('d2000000-0000-4000-8000-000000000001', 'Gus Guest'),
+       ('d2000000-0000-4000-8000-000000000002', 'Hugo Guest'),
+       ('d2000000-0000-4000-8000-000000000003', 'Olga Old'),
+       ('d2000000-0000-4000-8000-000000000004', 'Nacho New'),
+       ('d2000000-0000-4000-8000-000000000005', 'Paula Pending'),
+       ('d2000000-0000-4000-8000-000000000006', 'Quique Open'),
+       ('d2000000-0000-4000-8000-000000000007', 'Rosa Nobody')
+ON CONFLICT (user_id) DO UPDATE SET display_name = EXCLUDED.display_name;
+
+INSERT INTO jg_ctx VALUES
+  ('course', '{"name":"Gate Muni","tee":"Blancas","slope":120,"rating":70.0,"holes":[{"n":1,"par":4,"si":3},{"n":2,"par":4,"si":5},{"n":3,"par":3,"si":7},{"n":4,"par":5,"si":1},{"n":5,"par":4,"si":9},{"n":6,"par":4,"si":11},{"n":7,"par":3,"si":13},{"n":8,"par":4,"si":15},{"n":9,"par":5,"si":17},{"n":10,"par":4,"si":4},{"n":11,"par":3,"si":6},{"n":12,"par":5,"si":2},{"n":13,"par":4,"si":8},{"n":14,"par":4,"si":10},{"n":15,"par":4,"si":12},{"n":16,"par":3,"si":14},{"n":17,"par":5,"si":16},{"n":18,"par":4,"si":18}]}'),
+  ('holes', '{"1":5,"2":5,"3":3,"4":6,"5":5,"6":5,"7":3,"8":5,"9":6,"10":5,"11":3,"12":6,"13":5,"14":4,"15":5,"16":3,"17":5,"18":4}');
+
+-- 1) A creates both leagues --------------------------------------------------------------
+SELECT set_config('request.jwt.claims', '{"sub":"d2000000-0000-4000-8000-00000000000a","role":"authenticated","is_anonymous":false}', true);
+SET LOCAL ROLE authenticated;
+DO $$
+DECLARE r jsonb;
+BEGIN
+  r := public.create_league('Gate Spots', '2026-01-01', '2027-12-31', NULL, 30, 0,
+         '[{"user_id":"d2000000-0000-4000-8000-00000000000a","handicap":10},
+           {"name":"Pablo Spot","handicap":18},
+           {"name":"Free Spot","handicap":20}]'::jsonb);
+  INSERT INTO jg_ctx VALUES ('code', r->>'invite_code'), ('league', r->>'id');
+  r := public.create_league('Gate Open', '2026-01-01', '2027-12-31', NULL, 30, 0, '[]'::jsonb);
+  INSERT INTO jg_ctx VALUES ('code2', r->>'invite_code'), ('league2', r->>'id');
+END $$;
+
+RESET ROLE;
+INSERT INTO jg_ctx SELECT 'inv:' || name, id::text FROM public.league_invitees
+ WHERE league_id = (SELECT v::uuid FROM jg_ctx WHERE k='league');
+-- H joined before the gate existed: a guest who is already a member.
+INSERT INTO public.league_members (league_id, user_id, role, league_handicap, joined_at)
+VALUES ((SELECT v::uuid FROM jg_ctx WHERE k='league'), 'd2000000-0000-4000-8000-000000000002', 'member', 15, now());
+
+-- 2) D1: a guest who is not a member is refused; a guest member is still in ---------------
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims', '{"sub":"d2000000-0000-4000-8000-000000000001","role":"authenticated","is_anonymous":true}', true);
+DO $$
+DECLARE v_hint text;
+BEGIN
+  PERFORM public.join_league((SELECT v FROM jg_ctx WHERE k='code2'), 12, 'Gus Guest');
+  INSERT INTO jg_smoke (name, ok, detail) VALUES ('a guest cannot join a league (no spots)', false, 'no error');
+EXCEPTION WHEN others THEN
+  GET STACKED DIAGNOSTICS v_hint = PG_EXCEPTION_HINT;
+  INSERT INTO jg_smoke (name, ok, detail) VALUES ('a guest cannot join a league (no spots)',
+    SQLSTATE = 'P0001' AND v_hint = 'account_required', SQLERRM);
+END $$;
+DO $$
+DECLARE v_hint text;
+BEGIN
+  PERFORM public.join_league((SELECT v FROM jg_ctx WHERE k='code'), NULL, NULL,
+                             (SELECT v::uuid FROM jg_ctx WHERE k='inv:Free Spot'));
+  INSERT INTO jg_smoke (name, ok, detail) VALUES ('a guest cannot take a free spot', false, 'no error');
+EXCEPTION WHEN others THEN
+  GET STACKED DIAGNOSTICS v_hint = PG_EXCEPTION_HINT;
+  INSERT INTO jg_smoke (name, ok, detail) VALUES ('a guest cannot take a free spot',
+    SQLSTATE = 'P0001' AND v_hint = 'account_required', SQLERRM);
+END $$;
+
+SELECT set_config('request.jwt.claims', '{"sub":"d2000000-0000-4000-8000-000000000002","role":"authenticated","is_anonymous":true}', true);
+DO $$
+DECLARE r jsonb;
+BEGIN
+  r := public.join_league((SELECT v FROM jg_ctx WHERE k='code'), NULL, NULL);
+  INSERT INTO jg_smoke (name, ok, detail) VALUES ('a guest who is a member is still "in" (pending false)',
+    r->>'league_id' = (SELECT v FROM jg_ctx WHERE k='league') AND (r->>'pending')::boolean = false, r::text);
+END $$;
+
+RESET ROLE;
+INSERT INTO jg_smoke (name, ok, detail)
+SELECT 'the refused guest left no member row and no request',
+       NOT EXISTS (SELECT 1 FROM public.league_members WHERE user_id = 'd2000000-0000-4000-8000-000000000001')
+   AND NOT EXISTS (SELECT 1 FROM public.league_join_requests WHERE user_id = 'd2000000-0000-4000-8000-000000000001'),
+       NULL;
+
+-- 3) D6: a free spot is immediate; D4: no spot in a league without spots is immediate ------
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims', '{"sub":"d2000000-0000-4000-8000-000000000003","role":"authenticated","is_anonymous":false}', true);
+DO $$
+DECLARE r jsonb;
+BEGIN
+  r := public.join_league((SELECT v FROM jg_ctx WHERE k='code'), NULL, NULL,
+                          (SELECT v::uuid FROM jg_ctx WHERE k='inv:Pablo Spot'));
+  INSERT INTO jg_smoke (name, ok, detail) VALUES ('a free spot: member at once (pending false)',
+    (r->>'pending')::boolean = false AND public.league_is_member((r->>'league_id')::uuid, 'd2000000-0000-4000-8000-000000000003'),
+    r::text);
+END $$;
+
+SELECT set_config('request.jwt.claims', '{"sub":"d2000000-0000-4000-8000-000000000006","role":"authenticated","is_anonymous":false}', true);
+DO $$
+DECLARE r jsonb;
+BEGIN
+  r := public.join_league((SELECT v FROM jg_ctx WHERE k='code2'), 14);
+  INSERT INTO jg_smoke (name, ok, detail) VALUES ('no spot, league without spots: member at once',
+    (r->>'pending')::boolean = false AND NOT r ? 'request_id'
+      AND public.league_is_member((SELECT v::uuid FROM jg_ctx WHERE k='league2'), 'd2000000-0000-4000-8000-000000000006'),
+    r::text);
+END $$;
+
+-- 4) A claimed spot becomes a reclaim request; no spot in a league with spots waits ------
+SELECT set_config('request.jwt.claims', '{"sub":"d2000000-0000-4000-8000-000000000004","role":"authenticated","is_anonymous":false}', true);
+DO $$
+DECLARE r jsonb;
+BEGIN
+  r := public.join_league((SELECT v FROM jg_ctx WHERE k='code'), NULL, 'Nacho',
+                          (SELECT v::uuid FROM jg_ctx WHERE k='inv:Pablo Spot'));
+  INSERT INTO jg_ctx VALUES ('req:N', r->>'request_id');
+  INSERT INTO jg_smoke (name, ok, detail) VALUES ('a claimed spot: pending reclaim request',
+    (r->>'pending')::boolean AND r->>'kind' = 'reclaim' AND r->>'request_id' IS NOT NULL
+      AND r->>'league_id' = (SELECT v FROM jg_ctx WHERE k='league'), r::text);
+END $$;
+
+SELECT set_config('request.jwt.claims', '{"sub":"d2000000-0000-4000-8000-000000000005","role":"authenticated","is_anonymous":false}', true);
+DO $$
+DECLARE r jsonb;
+BEGIN
+  r := public.join_league((SELECT v FROM jg_ctx WHERE k='code'), 22);
+  INSERT INTO jg_ctx VALUES ('req:P', r->>'request_id');
+  INSERT INTO jg_smoke (name, ok, detail) VALUES ('no spot, league with spots: pending new request',
+    (r->>'pending')::boolean AND r->>'kind' = 'new' AND r->>'request_id' IS NOT NULL, r::text);
+END $$;
+
+RESET ROLE;
+INSERT INTO jg_smoke (name, ok, detail)
+SELECT 'pending joins write no member row; the requests hold kind, spot and handicap',
+       NOT EXISTS (SELECT 1 FROM public.league_members
+                    WHERE league_id = (SELECT v::uuid FROM jg_ctx WHERE k='league')
+                      AND user_id IN ('d2000000-0000-4000-8000-000000000004', 'd2000000-0000-4000-8000-000000000005'))
+   AND (SELECT kind = 'reclaim' AND status = 'pending' AND display_name = 'Nacho'
+               AND invitee_id = (SELECT v::uuid FROM jg_ctx WHERE k='inv:Pablo Spot')
+               AND spot_holder = 'd2000000-0000-4000-8000-000000000003'
+          FROM public.league_join_requests WHERE id = (SELECT v::uuid FROM jg_ctx WHERE k='req:N'))
+   AND (SELECT kind = 'new' AND status = 'pending' AND proposed_handicap = 22.0
+          FROM public.league_join_requests WHERE id = (SELECT v::uuid FROM jg_ctx WHERE k='req:P')),
+       NULL;
+INSERT INTO jg_smoke (name, ok, detail)
+SELECT 'the spot is still O''s',
+       claimed_by = 'd2000000-0000-4000-8000-000000000003', claimed_by::text
+  FROM public.league_invitees WHERE id = (SELECT v::uuid FROM jg_ctx WHERE k='inv:Pablo Spot');
+
+-- 5) Previews: every spot, claimed flagged; my request -----------------------------------
+SELECT set_config('request.jwt.claims', '{"role":"anon"}', true);
+SET LOCAL ROLE anon;
+DO $$
+DECLARE r jsonb;
+BEGIN
+  r := public.get_league_invite_preview((SELECT v FROM jg_ctx WHERE k='code'));
+  INSERT INTO jg_smoke (name, ok, detail) VALUES ('invite preview: every spot as {id,name,claimed}',
+    jsonb_array_length(r->'invitees') = 2
+      AND (r->'invitees') @> '[{"name":"Pablo Spot","claimed":true},{"name":"Free Spot","claimed":false}]'::jsonb
+      AND (SELECT bool_and((SELECT array_agg(k ORDER BY k) FROM jsonb_object_keys(e) k) = ARRAY['claimed','id','name'])
+             FROM jsonb_array_elements(r->'invitees') e),
+    r->>'invitees');
+END $$;
+
+RESET ROLE;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims', '{"sub":"d2000000-0000-4000-8000-000000000005","role":"authenticated","is_anonymous":false}', true);
+DO $$
+DECLARE r jsonb;
+BEGIN
+  r := public.get_league_by_code((SELECT v FROM jg_ctx WHERE k='code'));
+  INSERT INTO jg_smoke (name, ok, detail) VALUES ('get_league_by_code: every spot flagged, my pending request, not a member',
+    jsonb_array_length(r->'invitees') = 2
+      AND (r->'invitees') @> '[{"name":"Pablo Spot","claimed":true}]'::jsonb
+      AND r #>> '{my_request,id}' = (SELECT v FROM jg_ctx WHERE k='req:P')
+      AND r #>> '{my_request,kind}' = 'new' AND r #>> '{my_request,status}' = 'pending'
+      AND r -> 'my_request' ? 'spot_name'
+      AND (r->>'is_member')::boolean = false,
+    r::text);
+END $$;
+
+SELECT set_config('request.jwt.claims', '{"sub":"d2000000-0000-4000-8000-000000000007","role":"authenticated","is_anonymous":false}', true);
+INSERT INTO jg_smoke (name, ok, detail)
+SELECT 'get_league_by_code: no request -> my_request null',
+       (r -> 'my_request') = 'null'::jsonb, r::text
+  FROM (SELECT public.get_league_by_code((SELECT v FROM jg_ctx WHERE k='code')) AS r) x;
+
+-- 6) D5: the pending board -------------------------------------------------------------------
+SELECT set_config('request.jwt.claims', '{"sub":"d2000000-0000-4000-8000-000000000005","role":"authenticated","is_anonymous":false}', true);
+DO $$
+DECLARE r jsonb;
+BEGIN
+  r := public.get_pending_league_board(lower((SELECT v FROM jg_ctx WHERE k='code')));
+  INSERT INTO jg_smoke (name, ok, detail) VALUES ('pending board: {league, members, cards} without the requester',
+    r #>> '{league,name}' = 'Gate Spots' AND jsonb_typeof(r->'members') = 'array' AND jsonb_typeof(r->'cards') = 'array'
+      AND (SELECT array_agg(k ORDER BY k) FROM jsonb_object_keys(r) k) = ARRAY['cards','league','members']
+      AND NOT (r->'members') @> '[{"name":"Paula P."}]'::jsonb
+      AND NOT position('Paula' IN (r->'members')::text) > 0
+      AND jsonb_array_length(r->'members') = 3,   -- A, H and O
+    r::text);
+END $$;
+
+SELECT set_config('request.jwt.claims', '{"sub":"d2000000-0000-4000-8000-000000000007","role":"authenticated","is_anonymous":false}', true);
+DO $$
+BEGIN
+  PERFORM public.get_pending_league_board((SELECT v FROM jg_ctx WHERE k='code'));
+  INSERT INTO jg_smoke (name, ok, detail) VALUES ('pending board: refused without a pending request', false, 'no error');
+EXCEPTION WHEN others THEN
+  INSERT INTO jg_smoke (name, ok, detail) VALUES ('pending board: refused without a pending request', SQLSTATE = '42501', SQLERRM);
+END $$;
+-- A member has no pending request either.
+SELECT set_config('request.jwt.claims', '{"sub":"d2000000-0000-4000-8000-000000000003","role":"authenticated","is_anonymous":false}', true);
+DO $$
+BEGIN
+  PERFORM public.get_pending_league_board((SELECT v FROM jg_ctx WHERE k='code'));
+  INSERT INTO jg_smoke (name, ok, detail) VALUES ('pending board: refused to a member', false, 'no error');
+EXCEPTION WHEN others THEN
+  INSERT INTO jg_smoke (name, ok, detail) VALUES ('pending board: refused to a member', SQLSTATE = '42501', SQLERRM);
+END $$;
+
+-- 7) D2: a guest member starts no card; an account does ---------------------------------------
+SELECT set_config('request.jwt.claims', '{"sub":"d2000000-0000-4000-8000-000000000002","role":"authenticated","is_anonymous":true}', true);
+DO $$
+DECLARE v_hint text;
+BEGIN
+  PERFORM public.add_unannounced_league_card((SELECT v::uuid FROM jg_ctx WHERE k='league'),
+            (SELECT v::jsonb FROM jg_ctx WHERE k='course'), NULL, current_date,
+            (SELECT v::jsonb FROM jg_ctx WHERE k='holes'), 85, 30, 17);
+  INSERT INTO jg_smoke (name, ok, detail) VALUES ('a guest member cannot add a card', false, 'no error');
+EXCEPTION WHEN others THEN
+  GET STACKED DIAGNOSTICS v_hint = PG_EXCEPTION_HINT;
+  INSERT INTO jg_smoke (name, ok, detail) VALUES ('a guest member cannot add a card',
+    SQLSTATE = 'P0001' AND v_hint = 'account_required', SQLSTATE || ' ' || SQLERRM);
+END $$;
+DO $$
+DECLARE v_hint text;
+BEGIN
+  PERFORM public.announce_league_card((SELECT v::uuid FROM jg_ctx WHERE k='league'), 'offapp',
+            (SELECT v::jsonb FROM jg_ctx WHERE k='course'), now() + interval '1 day', NULL, NULL, NULL);
+  INSERT INTO jg_smoke (name, ok, detail) VALUES ('a guest member cannot announce a card', false, 'no error');
+EXCEPTION WHEN others THEN
+  GET STACKED DIAGNOSTICS v_hint = PG_EXCEPTION_HINT;
+  INSERT INTO jg_smoke (name, ok, detail) VALUES ('a guest member cannot announce a card',
+    SQLSTATE = 'P0001' AND v_hint = 'account_required', SQLSTATE || ' ' || SQLERRM);
+END $$;
+
+SELECT set_config('request.jwt.claims', '{"sub":"d2000000-0000-4000-8000-000000000003","role":"authenticated","is_anonymous":false}', true);
+DO $$
+DECLARE r jsonb;
+BEGIN
+  r := public.add_unannounced_league_card((SELECT v::uuid FROM jg_ctx WHERE k='league'),
+         (SELECT v::jsonb FROM jg_ctx WHERE k='course'), NULL, current_date,
+         (SELECT v::jsonb FROM jg_ctx WHERE k='holes'), 85, 30, 17);
+  INSERT INTO jg_smoke (name, ok, detail) VALUES ('an account member adds a card', r->>'id' IS NOT NULL, r::text);
+EXCEPTION WHEN others THEN
+  INSERT INTO jg_smoke (name, ok, detail) VALUES ('an account member adds a card', false, SQLSTATE || ' ' || SQLERRM);
+END $$;
+
+RESET ROLE;
+INSERT INTO jg_smoke (name, ok, detail)
+SELECT 'the guard is a BEFORE INSERT trigger on league_cards',
+       count(*) = 1, NULL
+  FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+ WHERE c.relname = 'league_cards' AND t.tgname = 'league_cards_account_guard' AND NOT t.tgisinternal;
+INSERT INTO jg_smoke (name, ok, detail)
+SELECT 'no card was stored for the guest member',
+       NOT EXISTS (SELECT 1 FROM public.league_cards WHERE user_id = 'd2000000-0000-4000-8000-000000000002'), NULL;
+
+-- 8) Joining through a free spot closes my pending request ----------------------------------
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims', '{"sub":"d2000000-0000-4000-8000-000000000005","role":"authenticated","is_anonymous":false}', true);
+SELECT public.join_league((SELECT v FROM jg_ctx WHERE k='code'), NULL, NULL,
+                          (SELECT v::uuid FROM jg_ctx WHERE k='inv:Free Spot'));
+RESET ROLE;
+INSERT INTO jg_smoke (name, ok, detail)
+SELECT 'P took Free Spot: member at once, the pending request cancelled',
+       public.league_is_member((SELECT v::uuid FROM jg_ctx WHERE k='league'), 'd2000000-0000-4000-8000-000000000005')
+   AND (SELECT status FROM public.league_join_requests WHERE id = (SELECT v::uuid FROM jg_ctx WHERE k='req:P')) = 'cancelled',
+       (SELECT status FROM public.league_join_requests WHERE id = (SELECT v::uuid FROM jg_ctx WHERE k='req:P'));
+
+-- 9) Grants -------------------------------------------------------------------------------
+INSERT INTO jg_smoke (name, ok, detail)
+SELECT 'grants: pending board for authenticated only; internals for nobody; public board unchanged',
+       has_function_privilege('authenticated', 'public.get_pending_league_board(text)', 'EXECUTE')
+   AND NOT has_function_privilege('anon', 'public.get_pending_league_board(text)', 'EXECUTE')
+   AND NOT has_function_privilege('authenticated', 'public.league_board_payload(uuid, text)', 'EXECUTE')
+   AND NOT has_function_privilege('anon', 'public.league_board_payload(uuid, text)', 'EXECUTE')
+   AND NOT has_function_privilege('authenticated', 'public.league_invitee_list(uuid)', 'EXECUTE')
+   AND NOT has_function_privilege('anon', 'public.league_invitee_list(uuid)', 'EXECUTE')
+   AND has_function_privilege('anon', 'public.get_public_league_board(text)', 'EXECUTE')
+   AND has_function_privilege('anon', 'public.get_league_invite_preview(text)', 'EXECUTE')
+   AND NOT has_function_privilege('anon', 'public.join_league(text, numeric, text, uuid)', 'EXECUTE')
+   AND has_function_privilege('authenticated', 'public.join_league(text, numeric, text, uuid)', 'EXECUTE'),
+       NULL;
+
+-- Verdict ------------------------------------------------------------------------------------
+DO $$
+DECLARE v_failed text;
+BEGIN
+  SELECT string_agg(name || ' [' || COALESCE(detail, '') || ']', E'\n' ORDER BY seq) INTO v_failed
+    FROM jg_smoke WHERE ok IS NOT TRUE;
+  IF v_failed IS NOT NULL THEN
+    RAISE EXCEPTION E'league join gate smoke failed:\n%', v_failed;
+  END IF;
+END $$;
+
+SELECT seq, name, ok FROM jg_smoke ORDER BY seq;
+
+ROLLBACK;
