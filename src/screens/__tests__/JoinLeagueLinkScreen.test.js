@@ -208,13 +208,43 @@ describe('JoinLeagueLinkScreen', () => {
     expect(await takeAfterAuth()).toEqual({ screen: 'JoinLeague', params: { code: 'MULL7Q4K' } });
   });
 
-  test('a new account stores the league before signing up, so onboarding comes back to it', async () => {
+  test('a new account stores the league before signing up, then the board once joined', async () => {
+    let storedBeforeSignUp = null;
+    signUpForLeague.mockImplementation(async () => {
+      storedBeforeSignUp = await takeAfterAuth();
+      return 'session';
+    });
     const utils = renderScreen();
     await waitFor(() => utils.getByText('Join'));
     await fillForm(utils);
     fireEvent.press(utils.getByText('Join'));
-    await waitFor(() => expect(store.joinLeague).toHaveBeenCalled());
-    expect(await takeAfterAuth()).toEqual({ screen: 'JoinLeague', params: { code: 'MULL7Q4K' } });
+    await waitFor(() => expect(handoff.isLeagueJoinHeld()).toBe(false));
+    expect(storedBeforeSignUp).toEqual({ screen: 'JoinLeague', params: { code: 'MULL7Q4K' } });
+    // After onboarding: straight onto the board (the just-joined forward is spent by then).
+    expect(await takeAfterAuth()).toEqual({ screen: 'LeagueBoard', params: { leagueId: 'L1' } });
+  });
+
+  test('a new account whose join is a request lands on the request board after onboarding', async () => {
+    store.joinLeague.mockResolvedValue({ leagueId: 'L1', pending: true, requestId: 'R1', kind: 'new' });
+    const utils = renderScreen();
+    await waitFor(() => utils.getByText('Join'));
+    await fillForm(utils);
+    fireEvent.press(utils.getByText('Join'));
+    await waitFor(() => utils.getByText('Pending'));
+    expect(await takeAfterAuth()).toEqual({
+      screen: 'LeagueBoard', params: { requestCode: 'MULL7Q4K', name: 'El Club del Mulligan' },
+    });
+  });
+
+  test('the "already has an account" error clears when the email changes', async () => {
+    signUpForLeague.mockResolvedValue('emailTaken');
+    const utils = renderScreen();
+    await waitFor(() => utils.getByText('Join'));
+    await fillForm(utils);
+    fireEvent.press(utils.getByText('Join'));
+    await waitFor(() => utils.getByText(/That email already has a Golf Partner account\./));
+    fireEvent.changeText(utils.getByLabelText('Email'), 'other@example.com');
+    expect(utils.queryByText(/That email already has a Golf Partner account\./)).toBeNull();
   });
 
   test('initialTab "account" opens on the log-in form', async () => {

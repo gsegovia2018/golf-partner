@@ -158,7 +158,11 @@ export default function AccountScreen({ navigation, route }) {
             <View style={s.card}>
               <LeagueAccountForm
                 email={email}
-                onChangeEmail={setEmail}
+                onChangeEmail={(v) => {
+                  setEmail(v);
+                  // The "already has an account" error is about the old address.
+                  if (emailTaken) setEmailTaken(false);
+                }}
                 emailError={showErr(emailError)}
                 emailTaken={emailTaken}
                 password={password}

@@ -79,6 +79,17 @@ describe('AccountScreen', () => {
     expect(navigation.goBack).not.toHaveBeenCalled();
   });
 
+  test('the "already has an account" error clears when the email changes', async () => {
+    saveGuestWithPassword.mockRejectedValue({ code: 'email_exists', status: 422, message: 'already been registered' });
+    const utils = render(wrap(<AccountScreen navigation={makeNav()} />));
+    await fill(utils);
+    fireEvent.press(utils.getByText('Save account'));
+    await waitFor(() => utils.getByText(/That email already has a Golf Partner account\./));
+    fireEvent.changeText(utils.getByLabelText('Email'), 'other@example.com');
+    expect(utils.queryByText(/That email already has a Golf Partner account\./)).toBeNull();
+    expect(utils.queryByText('Log in')).toBeNull();
+  });
+
   test('confirmation still on: check the email; throttled: says so', async () => {
     saveGuestWithPassword.mockResolvedValueOnce('confirmEmail');
     const first = render(wrap(<AccountScreen navigation={makeNav()} />));

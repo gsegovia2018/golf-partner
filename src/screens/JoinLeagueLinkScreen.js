@@ -159,12 +159,21 @@ export default function JoinLeagueLinkScreen({ code, initialTab = 'new' }) {
     if (res.status === 'busy') return;
     if (res.status === 'joined') {
       markJustJoined(code);
+      // A new account onboards first: land on the board itself afterwards
+      // (the just-joined forward is spent by then).
+      if (stepsRef.current.account && res.leagueId) {
+        await setAfterAuth({ screen: 'LeagueBoard', params: { leagueId: res.leagueId } });
+      }
       // Releasing the hold lets App.js swap in the navigator, which opens
       // /league/CODE and forwards to the board.
       releaseHold();
       return;
     }
     if (res.status === 'requested') {
+      // After onboarding: the request board, not the join screen.
+      if (stepsRef.current.account) {
+        await setAfterAuth({ screen: 'LeagueBoard', params: { requestCode: code, name: preview?.name } });
+      }
       // Signed in now; the hold keeps this screen for the «Pendiente» card.
       if (mountedRef.current) setSent({ kind: res.kind, spotName: onSpot ? picked.name : null });
       return;
@@ -343,7 +352,11 @@ export default function JoinLeagueLinkScreen({ code, initialTab = 'new' }) {
       onChangeName={setName}
       nameError={showErr(nameError)}
       email={email}
-      onChangeEmail={setEmail}
+      onChangeEmail={(v) => {
+        setEmail(v);
+        // The "already has an account" error is about the old address.
+        if (error?.kind === 'taken') setError(null);
+      }}
       emailError={showErr(emailError)}
       emailTaken={error?.kind === 'taken'}
       onLogIn={() => switchTab('account')}
