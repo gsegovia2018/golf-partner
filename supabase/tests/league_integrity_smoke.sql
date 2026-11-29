@@ -646,10 +646,26 @@ END $$;
 SELECT pg_temp.ig_as('k');
 SELECT pg_temp.ig_refuses('R15: the old invite code stops working',
   format($s$SELECT public.join_league(%L, NULL, NULL, %L)$s$, pg_temp.ig_v('code'), pg_temp.ig_v('spot')), NULL, 'P0001');
-SELECT public.join_league(pg_temp.ig_v('code2'), NULL, NULL, pg_temp.ig_v('spot')::uuid);
-SELECT pg_temp.ig_ok('R15: the new code works, and a released spot can be claimed again',
+-- K was released from the spot: picking it again asks the admin
+-- (20261126000001), who gives it back. Called as the current app (p_client 2).
+DO $$
+DECLARE r jsonb := public.join_league(pg_temp.ig_v('code2'), NULL, NULL, pg_temp.ig_v('spot')::uuid, 2);
+BEGIN
+  INSERT INTO ig_ctx VALUES ('req:k', r->>'request_id');
+  PERFORM pg_temp.ig_ok('R15: the new code works; a released player picking the spot again gets a request',
+    (r->>'pending')::boolean AND r->>'kind' = 'new'
+    AND pg_temp.ig_n(format($s$SELECT count(*) FROM public.league_join_requests WHERE id = %L
+                               AND invitee_id = %L AND status = 'pending'$s$,
+                            r->>'request_id', pg_temp.ig_v('spot'))) = 1, r::text);
+END $$;
+SELECT pg_temp.ig_as('a');
+SELECT public.decide_league_join_request(pg_temp.ig_v('req:k')::uuid, true);
+SELECT pg_temp.ig_as('k');
+SELECT pg_temp.ig_ok('R15: approved, the released spot is claimed again',
   pg_temp.ig_n(format($s$SELECT count(*) FROM public.league_members WHERE league_id = %L AND user_id = %L AND left_at IS NULL$s$,
-                      pg_temp.ig_v('league'), pg_temp.ig_v('u:k'))) = 1);
+                      pg_temp.ig_v('league'), pg_temp.ig_v('u:k'))) = 1
+  AND pg_temp.ig_n(format($s$SELECT count(*) FROM public.league_invitees WHERE id = %L AND claimed_by = %L$s$,
+                          pg_temp.ig_v('spot'), pg_temp.ig_v('u:k'))) = 1);
 -- Remove a member.
 SELECT pg_temp.ig_refuses('R15: a member can''t remove anyone',
   format('SELECT public.remove_league_member(%L, %L)', pg_temp.ig_v('league'), pg_temp.ig_v('u:n')), NULL, '42501');
@@ -694,8 +710,10 @@ SELECT public.remove_league_member(pg_temp.ig_v('league')::uuid, pg_temp.ig_v('u
 SELECT pg_temp.ig_ok('R15: an admin removes the other admin; the league still has one',
   pg_temp.ig_n(format($s$SELECT count(*) FROM public.league_members WHERE league_id = %L AND role = 'admin'
                           AND joined_at IS NOT NULL AND left_at IS NULL$s$, pg_temp.ig_v('league'))) = 1);
+-- 9: the 7 of before, with K's return as join_requested + spot_claimed (by the
+-- admin) + join_approved instead of one spot_claimed.
 SELECT pg_temp.ig_ok('R15: members read the membership log; an outsider doesn''t',
-  (SELECT count(*) FROM public.league_member_events WHERE league_id = pg_temp.ig_v('league')::uuid) = 7
+  (SELECT count(*) FROM public.league_member_events WHERE league_id = pg_temp.ig_v('league')::uuid) = 9
   AND (SELECT count(*) FROM (SELECT pg_temp.ig_as('o')) x, public.league_member_events
         WHERE league_id = pg_temp.ig_v('league')::uuid) = 0);
 
