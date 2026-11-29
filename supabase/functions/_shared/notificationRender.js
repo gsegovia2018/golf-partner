@@ -359,6 +359,27 @@ export function renderPushText(type, data = {}, locale = 'en') {
           ? T('notif.spotReleased.spot', { actor: admin, spot: d.spot_name, league: theLeague })
           : T('notif.spotReleased.noSpot', { actor: admin, league: theLeague }),
       };
+    case 'league_join_requested': {
+      const p = { actor: d.actor_name || T('notif.fallback.someone'), league: theLeague };
+      return {
+        title: T('notif.joinRequested.title'),
+        body: d.kind === 'reclaim' && d.spot_name
+          ? T('notif.joinRequested.reclaim', { ...p, spot: d.spot_name })
+          : T('notif.joinRequested.new', p),
+      };
+    }
+    case 'league_join_decided': {
+      const p = { actor: admin, league: theLeague };
+      if (d.approved !== true) {
+        return { title: T('notif.joinRejected.title'), body: T('notif.joinRejected.body', p) };
+      }
+      return {
+        title: T('notif.joinApproved.title'),
+        body: d.kind === 'reclaim' && d.spot_name
+          ? T('notif.joinApproved.reclaim', { ...p, spot: d.spot_name })
+          : T('notif.joinApproved.new', p),
+      };
+    }
     default:
       return null;
   }

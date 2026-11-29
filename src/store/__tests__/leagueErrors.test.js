@@ -68,6 +68,8 @@ describe('leagueErrorDescriptor', () => {
   test('the English text is the server sentence, so English shows exactly what the server said', async () => {
     for (const { hint, message } of serverRaises()) {
       if (message.includes('%') || UNMAPPED.some((re) => re.test(message))) continue;
+      // Written in both languages for apps too old to translate it (below).
+      if (hint === 'update_required') continue;
       expect(leagueErrorText(new LeagueError(message, { hint }))).toBe(message);
     }
     for (const [hint, message] of Object.entries(SAMPLES)) {
@@ -107,6 +109,25 @@ describe('leagueErrorDescriptor', () => {
       .toBe('Esa fecha está fuera de la temporada (del 1 ene al 31 dic).');
     expect(leagueErrorText(new LeagueError('This is your October card, but the date is in November. Check the date.', { hint: 'month_mismatch' })))
       .toBe('Es tu tarjeta de octubre, pero la fecha es de noviembre. Revisa la fecha.');
+  });
+
+  test('join request refusals read their parameters', async () => {
+    const conflict = 'Both accounts have a card for October 2026. Void one of them first.';
+    expect(leagueErrorDescriptor(conflict, 'card_conflict'))
+      .toEqual({ key: 'league.error.cardConflict', params: { monthKey: '2026-10', year: '2026' } });
+    expect(leagueErrorText(new LeagueError(conflict, { hint: 'card_conflict' }))).toBe(conflict);
+    expect(leagueErrorDescriptor('Pablo is already in this league.', 'already_member'))
+      .toEqual({ key: 'league.error.playerAlreadyInLeague', params: { name: 'Pablo' } });
+    await setLanguagePref('es');
+    expect(leagueErrorText(new LeagueError(conflict, { hint: 'card_conflict' })))
+      .toBe('Las dos cuentas tienen tarjeta en octubre de 2026. Anula una primero.');
+    expect(leagueErrorText(new LeagueError('That player already holds Kiko G. in this league.', { hint: 'has_spot' })))
+      .toBe('Ese jugador ya tiene la plaza Kiko G. en esta liga.');
+    // An old app's refusal carries both languages; this app shows one.
+    const update = 'Actualiza la app para unirte a esta liga. Update the app to join this league.';
+    expect(leagueErrorText(new LeagueError(update, { hint: 'update_required' }))).toBe('Actualiza la app para unirte a esta liga.');
+    await setLanguagePref('en');
+    expect(leagueErrorText(new LeagueError(update, { hint: 'update_required' }))).toBe('Update the app to join this league.');
   });
 
   test('a reworded server sentence still translates by its hint when the hint has one sentence', async () => {

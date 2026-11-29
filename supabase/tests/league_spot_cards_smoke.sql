@@ -116,11 +116,12 @@ SELECT 'no league card before the claim', count(*) = 0, count(*)::text
   FROM public.league_cards WHERE league_id = (SELECT v FROM spot_ctx WHERE k='league')::uuid;
 
 -- 5) Q already has an October card when claiming "Busy Spot" -----------------------------
--- (Q joins plainly first, posts a card the service way, then claims the spot.)
+-- (Q is a plain member first, posts a card the service way, then claims the spot.
+-- Since 20261126000001 joining this league without a spot waits for an admin,
+-- so Q's membership is written as the row an approved join leaves.)
 SELECT set_config('request.jwt.claims', '{"sub":"d0000000-0000-4000-8000-00000000000c","role":"authenticated","is_anonymous":false}', true);
-SET LOCAL ROLE authenticated;
-SELECT public.join_league((SELECT v FROM spot_ctx WHERE k='code'), NULL, NULL, NULL::uuid);
-RESET ROLE;
+INSERT INTO public.league_members (league_id, user_id, role, joined_at)
+VALUES ((SELECT v FROM spot_ctx WHERE k='league')::uuid, 'd0000000-0000-4000-8000-00000000000c', 'member', now());
 INSERT INTO public.league_cards (league_id, user_id, month, source, status, played_on, not_announced, holes, points)
 VALUES ((SELECT v FROM spot_ctx WHERE k='league')::uuid, 'd0000000-0000-4000-8000-00000000000c', '2026-10-01',
         'offapp', 'confirmed', '2026-10-05', true, '{}'::jsonb, 30);
@@ -138,7 +139,7 @@ SELECT 'a month the member already has stays on the spot',
 SELECT set_config('request.jwt.claims', '{"sub":"d0000000-0000-4000-8000-00000000000b","role":"authenticated","is_anonymous":false}', true);
 SET LOCAL ROLE authenticated;
 SELECT public.join_league((SELECT v FROM spot_ctx WHERE k='code'), NULL, NULL,
-  (SELECT v FROM spot_ctx WHERE k='spot')::uuid);
+  (SELECT v FROM spot_ctx WHERE k='spot')::uuid, 2);
 RESET ROLE;
 
 INSERT INTO spot_smoke (name, ok, detail)

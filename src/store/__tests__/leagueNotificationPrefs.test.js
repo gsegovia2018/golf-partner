@@ -39,7 +39,8 @@ test('20261016000000 types: admin actions, handicaps and membership have a row, 
   expect(leaguePrefKey('league_card_approved')).toBe('league_card_voided');
   expect(leaguePrefKey('league_tee_off')).toBe('league_tee_off');
   // Membership switch: removed (incl. the "you were removed" copy), released, role changes.
-  ['league_member_removed', 'league_spot_released', 'league_role_changed']
+  ['league_member_removed', 'league_spot_released', 'league_role_changed',
+    'league_join_requested', 'league_join_decided']
     .forEach((t) => expect(leaguePrefKey(t)).toBe('league_spot_claimed'));
 });
 

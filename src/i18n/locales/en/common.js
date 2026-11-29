@@ -38,4 +38,11 @@ export default {
   "account.saveFailed": "Could not save profile",
   "errorBoundary.title": "Something went wrong",
   "errorBoundary.body": "The app ran into an unexpected error. Try again.",
+  // Save a guest account (2026-11-26).
+  'account.title': 'Account',
+  'account.saveLead': 'Your spot, cards and games stay.',
+  'account.save': 'Save account',
+  'account.saved': 'Account saved',
+  'account.googleTaken': 'That Google account belongs to another player.',
+  'account.failed': 'Couldn\'t save the account.',
 };

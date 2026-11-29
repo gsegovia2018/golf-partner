@@ -7,6 +7,7 @@ import { supabase } from '../lib/supabase';
 import { authUserId } from '../lib/authUser';
 import { takesMonth } from './leagueRules';
 import { leagueErrorDescriptor } from './leagueErrors';
+import { rowToJoinRequest } from './leagueJoinRequest';
 import { track } from '../lib/telemetry';
 import { isNetworkFailure } from '../lib/errorReporting';
 
@@ -72,6 +73,12 @@ async function rpc(fn, args) {
   if (res.error) throw toLeagueError(res.error);
   if (!fn.startsWith('get_')) track('league_action', { action: fn });
   return res.data;
+}
+
+// PostgREST's "no function with that name / those arguments" (PGRST202):
+// a server without the newest migration. Callers fall back to the old call.
+export function isMissingFunction(error) {
+  return error?.code === 'PGRST202' || /Could not find the function/i.test(String(error?.message ?? ''));
 }
 
 async function selectRows(query) {
@@ -362,13 +369,19 @@ function summaryToCamel(s) {
     proposedHandicap: num(s.proposed_handicap),
     isMember: !!s.is_member,
     invitees: inviteesToCamel(s.invitees),
+    // My latest join request here (20261126000001), or null.
+    myRequest: s.my_request
+      ? { id: s.my_request.id, kind: s.my_request.kind, status: s.my_request.status, spotName: s.my_request.spot_name ?? null }
+      : null,
   };
 }
 
-// Unclaimed reserved spots as the invite screens see them: id and name only,
-// the handicap stays hidden until a spot is picked (getLeagueInvitee).
+// Reserved spots as the invite screens see them: id, name and whether someone
+// holds it already (20261126000001 lists claimed spots too; a server before it
+// sends open ones only, so a missing flag means open). The handicap stays
+// hidden until a spot is picked (getLeagueInvitee).
 function inviteesToCamel(list) {
-  return (list ?? []).map((i) => ({ id: i.id, name: i.name }));
+  return (list ?? []).map((i) => ({ id: i.id, name: i.name, claimed: !!i.claimed }));
 }
 
 // ---- cache (display only, while offline) ----------------------------------
@@ -602,11 +615,21 @@ export async function getLeagueInvitePreview(code) {
 }
 
 // One reserved spot with the handicap the admin set (anon-callable). null when
-// the spot is gone; `claimed` when someone joined as it meanwhile.
+// the spot is gone; `claimed` when an account holds it. A claimed spot also
+// carries what reclaiming it brings (20261126000001): the holder's league
+// handicap and card count, and when it was claimed (null on an older server).
 export async function getLeagueInvitee(code, inviteeId) {
   const i = await rpc('get_league_invitee', { p_code: code, p_invitee: inviteeId });
   if (!i) return null;
-  return { id: i.id, name: i.name, handicap: num(i.handicap), claimed: !!i.claimed };
+  return {
+    id: i.id,
+    name: i.name,
+    handicap: num(i.handicap),
+    claimed: !!i.claimed,
+    claimedAt: i.claimed_at ?? null,
+    holderHandicap: num(i.holder_handicap),
+    holderCards: i.holder_cards ?? null,
+  };
 }
 
 // Unclaimed spots of a league (members only), by name as the server sends.
@@ -619,20 +642,85 @@ export async function removeLeagueInvitee(leagueId, inviteeId) {
   await rpc('remove_league_invitee', { p_league: leagueId, p_invitee: inviteeId });
 }
 
-// Returns { leagueId }. `displayName` is required by the server for a guest
-// (anonymous) session and saved to the profile; omit it for a real account.
-// `inviteeId` claims a reserved spot the admin saved for this person.
+// Admin: pending join requests, oldest first (rowToJoinRequest). A reclaim
+// carries `holder`, the account holding the spot now. 42501 for a non-admin.
+// A server without join requests yet has none: [].
+export async function listLeagueJoinRequests(leagueId) {
+  try {
+    return ((await rpc('get_league_join_requests', { p_league: leagueId })) ?? []).map(rowToJoinRequest);
+  } catch (e) {
+    if (isMissingFunction(e)) return [];
+    throw e;
+  }
+}
+
+// My latest join request in the league of this invite code, or null (also
+// on a server without join requests yet).
+export async function getMyLeagueJoinRequest(code) {
+  try {
+    return rowToJoinRequest(await rpc('get_my_league_join_request', { p_code: code }));
+  } catch (e) {
+    if (isMissingFunction(e)) return null;
+    throw e;
+  }
+}
+
+// The requester withdraws a pending request. Hint 'not_pending' once decided.
+export async function cancelLeagueJoinRequest(requestId) {
+  await rpc('cancel_league_join_request', { p_id: requestId });
+}
+
+// Admin: approve or reject. `handicap` (approve 'new' only) overrides the
+// proposed one; the server caps it. Hints: 'not_pending', 'already_member',
+// and for a reclaim 'card_conflict', 'spot_changed', 'last_admin', 'has_spot'.
+// Returns { id, status, kind, userId, leagueHandicap, cards }.
+export async function decideLeagueJoinRequest(requestId, approve, handicap = null) {
+  const d = await rpc('decide_league_join_request', {
+    p_id: requestId, p_approve: !!approve, p_handicap: handicap ?? null,
+  });
+  return {
+    id: d?.id ?? requestId,
+    status: d?.status ?? null,
+    kind: d?.kind ?? null,
+    userId: d?.user_id ?? null,
+    leagueHandicap: num(d?.league_handicap),
+    cards: d?.cards ?? null,
+  };
+}
+
+// Returns { leagueId, pending, requestId, kind }. `displayName` is saved to
+// the profile when it has no name. `inviteeId` claims a reserved spot the
+// admin saved for this person. Since 20261126000001 a guest who isn't a member
+// is refused (hint 'account_required'), and the server may answer with a join
+// request instead of a membership (`pending` true, `kind` 'new' | 'reclaim'):
+// a spot someone else holds, or no spot in a league that has spots.
+// `p_client: 2` says this app reads those answers (an older one is told to
+// update); a server from before the gate has no p_client, so the call is
+// made again without it, and its answer (no `pending`) reads as joined.
 export async function joinLeague(code, proposedHandicap = null, displayName = null, inviteeId = null) {
   const args = { p_code: code, p_proposed_handicap: proposedHandicap };
   if (displayName) args.p_display_name = displayName;
   if (inviteeId) args.p_invitee = inviteeId;
-  const d = await rpc('join_league', args);
-  return { leagueId: d.league_id };
+  let d;
+  try {
+    d = await rpc('join_league', { ...args, p_client: JOIN_CLIENT_VERSION });
+  } catch (e) {
+    if (!isMissingFunction(e)) throw e;
+    d = await rpc('join_league', args);
+  }
+  return {
+    leagueId: d.league_id,
+    pending: d.pending === true,
+    requestId: d.request_id ?? null,
+    kind: d.kind ?? null,
+  };
 }
 
 // Admin; their own handicap only when no other admin exists (hint
 // 'own_handicap'). The members are told. Returns the value stored (clamped to
 // the league cap).
+export const JOIN_CLIENT_VERSION = 2;
+
 export async function setLeagueHandicap(leagueId, userId, value) {
   return Number(await rpc('set_league_handicap', { p_league: leagueId, p_user: userId, p_value: value }));
 }

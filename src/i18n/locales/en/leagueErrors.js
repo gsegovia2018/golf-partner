@@ -116,6 +116,18 @@ export default {
   'league.error.notInLeague': 'You are not in this league.',
   'league.error.onlyAdminLeave': 'You are the only admin. Make someone else admin first, then leave.',
   'league.error.friendsOnly': 'You can only add friends to a league.',
+  // Join requests.
+  'league.error.alreadyInLeague': 'You are already in this league.',
+  'league.error.updateRequired': 'Update the app to join this league.',
+  'league.error.accountRequired': 'You need an account to play in a league.',
+  'league.error.playerAlreadyInLeague': '{name} is already in this league.',
+  'league.error.spotAlreadyYours': 'That spot is already yours.',
+  'league.error.requestDecided': 'That request has already been decided.',
+  'league.error.spotChanged': 'That spot has changed since the request was made.',
+  'league.error.cardConflict': 'Both accounts have a card for {month} {year}. Void one of them first.',
+  'league.error.hasSpot': 'That player already holds {spot} in this league.',
+  'league.error.joinKindInvalid': 'A join request is new or reclaim.',
+  'league.error.requestNotYours': 'That request is not yours.',
   // store/leagueView.js: a member's month line and the board's reasons.
   'league.view.status.noCard': 'No card yet',
   'league.view.status.notPosted': 'Not posted',

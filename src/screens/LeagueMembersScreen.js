@@ -30,12 +30,15 @@ import { memberLabel, memberName, handicapEventLine } from '../lib/leagueNames';
 import { shareOrigin } from '../lib/shareOrigin';
 import InitialsAvatar from '../components/league/InitialsAvatar';
 import MemberAdminSheet from '../components/league/MemberAdminSheet';
+import JoinRequestsSection from '../components/league/JoinRequestsSection';
+import useLeagueJoinRequests from '../hooks/useLeagueJoinRequests';
 import { useT, formatDate, formatTime, formatNumber } from '../i18n';
 import { leagueErrorText } from '../lib/leagueErrorText';
 import { useConfirmSheet } from '../components/league/ConfirmSheet';
 
 // Members, league handicaps and their history, the open handicap vote, and the
-// invite link. Fee and role changes live in League settings.
+// invite link. Fee and role changes live in League settings. Admins see the
+// pending join requests on top and decide them here (D-4).
 export default function LeagueMembersScreen({ navigation, route }) {
   const { theme } = useTheme();
   const { user } = useAuth();
@@ -65,6 +68,7 @@ export default function LeagueMembersScreen({ navigation, route }) {
   const lastConfirm = useRef(null);
 
   const viewerIsAdmin = !!data?.members?.some((m) => m.userId === meId && isActiveAdmin(m));
+  const joinRequests = useLeagueJoinRequests(leagueId, { enabled: viewerIsAdmin, watch: data });
   useEffect(() => {
     if (!viewerIsAdmin) return undefined;
     let live = true;
@@ -219,6 +223,19 @@ export default function LeagueMembersScreen({ navigation, route }) {
     }
   }
 
+  // Approve or reject a join request; an approval says who is in, and the
+  // members reload (a reclaim moved a spot, cards and a handicap).
+  async function decideRequest(request, approve, handicap) {
+    const res = await joinRequests.decide(request, approve, handicap);
+    if (!res) return;
+    if (approve) {
+      setNotice(request.kind === 'reclaim'
+        ? t('league.members.reclaimDone', { spot: request.spotName ?? request.name ?? '' })
+        : t('league.members.newDone', { name: request.name ?? '' }));
+    }
+    await reload();
+  }
+
   async function shareLink() {
     try {
       await Share.share({ message: t('league.membersMisc.shareMessage', { league: league.name, link }) });
@@ -275,6 +292,16 @@ export default function LeagueMembersScreen({ navigation, route }) {
             <Feather name="check-circle" size={16} color={theme.accent.primary} />
             <Text style={s.noticeText}>{notice}</Text>
           </TouchableOpacity>
+        )}
+        {isAdmin && (
+          <JoinRequestsSection
+            requests={joinRequests.requests}
+            handicapCap={league.handicapCap}
+            busyId={joinRequests.busyId}
+            errors={joinRequests.errors}
+            disabled={archived}
+            onDecide={decideRequest}
+          />
         )}
         {pending.length > 0 && (
           <View style={s.claimCard} accessibilityRole="summary">

@@ -34,6 +34,9 @@ export const LEAGUE_PREF_OF = {
   league_spot_released: 'league_spot_claimed',
   league_role_changed: 'league_spot_claimed',
   league_card_played_after_withdraw: 'league_card_announced',
+  // 20261126000000 (join requests).
+  league_join_requested: 'league_spot_claimed',
+  league_join_decided: 'league_spot_claimed',
 };
 
 // The preference key (a LEAGUE_NOTIFICATION_ROWS type) a notification type is

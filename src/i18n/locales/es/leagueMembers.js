@@ -129,4 +129,21 @@ export default {
   'league.void.reason.notEighteen': 'No son 18 hoyos',
   'league.void.reason.notConfirmed': 'Sin confirmar bien',
   'league.void.reason.other': 'Otro',
+  // Join requests (2026-11-26).
+  'league.members.requests': 'SOLICITUDES · {count}',
+  'league.members.kindReclaim': 'Recuperación',
+  'league.members.kindNew': 'Alta',
+  'league.members.guestChip': 'Invitado',
+  'league.members.holderLine': 'Ahora: cuenta "{account}"',
+  'league.members.moves': { one: 'Pasa {count} tarjeta y hándicap {hcp}', other: 'Pasan {count} tarjetas y hándicap {hcp}' },
+  'league.members.movesNoHcp': { one: 'Pasa {count} tarjeta', other: 'Pasan {count} tarjetas' },
+  'league.members.proposedHcp': 'Hándicap propuesto',
+  'league.members.approve': 'Aprobar',
+  'league.members.reject': 'Rechazar',
+  'league.members.reclaimDone': 'Plaza de {spot} recuperada',
+  'league.members.newDone': '{name} ya está en la liga',
+  // A reclaim the admin approved (member_transferred).
+  'league.members.histTransferred': 'La plaza de {spot} pasó de la cuenta "{from}" a "{name}"',
+  // The admin types a requester's handicap.
+  'league.members.hcpEnter': 'Escribe un hándicap',
 };

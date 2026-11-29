@@ -38,4 +38,11 @@ export default {
   "account.saveFailed": "No se ha podido guardar el perfil",
   "errorBoundary.title": "Algo salió mal",
   "errorBoundary.body": "La app encontró un error inesperado. Inténtalo de nuevo.",
+  // Save a guest account (2026-11-26).
+  'account.title': 'Cuenta',
+  'account.saveLead': 'Se quedan la plaza, las tarjetas y las partidas.',
+  'account.save': 'Guardar cuenta',
+  'account.saved': 'Cuenta guardada',
+  'account.googleTaken': 'Esa cuenta de Google ya es de otro jugador.',
+  'account.failed': 'No se ha podido guardar la cuenta.',
 };

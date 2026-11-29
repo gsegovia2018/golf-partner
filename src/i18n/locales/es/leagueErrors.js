@@ -115,6 +115,18 @@ export default {
   'league.error.notInLeague': 'No estás en esta liga.',
   'league.error.onlyAdminLeave': 'Eres el único admin. Haz admin a otra persona y luego sal.',
   'league.error.friendsOnly': 'Solo puedes añadir amigos a una liga.',
+  // Join requests.
+  'league.error.alreadyInLeague': 'Ya estás en esta liga.',
+  'league.error.updateRequired': 'Actualiza la app para unirte a esta liga.',
+  'league.error.accountRequired': 'Para jugar en una liga necesitas una cuenta.',
+  'league.error.playerAlreadyInLeague': '{name} ya está en esta liga.',
+  'league.error.spotAlreadyYours': 'Esa plaza ya es tuya.',
+  'league.error.requestDecided': 'Esa solicitud ya está decidida.',
+  'league.error.spotChanged': 'Esa plaza ha cambiado desde que se pidió.',
+  'league.error.cardConflict': 'Las dos cuentas tienen tarjeta en {month} de {year}. Anula una primero.',
+  'league.error.hasSpot': 'Ese jugador ya tiene la plaza {spot} en esta liga.',
+  'league.error.joinKindInvalid': 'Una solicitud es para unirse o para recuperar una plaza.',
+  'league.error.requestNotYours': 'Esa solicitud no es tuya.',
   // store/leagueView.js: a member's month line and the board's reasons.
   'league.view.status.noCard': 'Sin tarjeta todavía',
   'league.view.status.notPosted': 'No enviada',

@@ -88,6 +88,11 @@ const DEEP_LINKS: Record<string, (d: Data) => DeepLink> = {
   league_member_removed: (d) => (d.you ? { screen: 'Notifications' } : leagueBoard(d)),
   league_spot_claimed: leagueBoard,
   league_spot_released: (d) => (d.you ? { screen: 'Notifications' } : leagueBoard(d)),
+  // 20261126000000 (join requests). Mirrors notificationLink.
+  league_join_requested: (d) => ({ screen: 'LeagueMembers', params: { leagueId: d.league_id } }),
+  league_join_decided: (d) => (d.approved === true
+    ? leagueBoard(d)
+    : (d.invite_code ? { screen: 'JoinLeague', params: { code: d.invite_code } } : { screen: 'Notifications' })),
 };
 
 // Notification category per type — matches the three Settings toggles
@@ -125,6 +130,8 @@ const CATEGORY_BY_TYPE: Record<string, 'scores' | 'invites' | 'media' | 'league'
   league_spot_released: 'league',
   league_role_changed: 'league',
   league_card_played_after_withdraw: 'league',
+  league_join_requested: 'league',
+  league_join_decided: 'league',
 };
 
 // Types with no switch of their own follow a row's switch. Mirrors
@@ -139,6 +146,8 @@ const LEAGUE_PUSH_PREF_OF: Record<string, string> = {
   league_spot_released: 'league_spot_claimed',
   league_role_changed: 'league_spot_claimed',
   league_card_played_after_withdraw: 'league_card_announced',
+  league_join_requested: 'league_spot_claimed',
+  league_join_decided: 'league_spot_claimed',
 };
 
 type Settings = Record<string, Record<string, unknown>> | null | undefined;
