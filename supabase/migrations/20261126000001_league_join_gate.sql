@@ -26,9 +26,11 @@
 --      "Someone already joined as %." (league_open_join_request);
 --    - no p_invitee, not an active member, the league has spots: a 'new'
 --      request. Someone who left or was removed comes back this way too,
---      also when they pick the spot they still hold (leaving and removal keep
---      claimed_by): a 'new' request, and on approval their member row comes
---      back with the spot still theirs.
+--      also when they pick a spot: the one they still hold (leaving and
+--      removal keep claimed_by) or a free one (a released spot is free
+--      again). A 'new' request records the spot; on approval their member row
+--      comes back and they hold that spot. Someone who was never in the
+--      league still takes a free spot at once;
 --      An admin-invited friend (member row with joined_at NULL, not left)
 --      was already let in by the admin and joins at once, as today;
 --    - a pending answer is {league_id, pending: true, request_id, kind} and
@@ -62,6 +64,13 @@
 --    or confirming someone else's card, votes, announce_league_card_for (a
 --    card for another player), and server-side moves with no JWT
 --    (league_move_spot_cards, the service role).
+--
+-- 5) New accounts keep the name they typed: handle_new_user (body of
+--    20260418000000) named every profile after the email's local part
+--    ('lucia'), and join_league only fills an empty name, so the name typed
+--    on the invite link never reached the profile. It now takes the sign-up
+--    metadata first (display_name, full_name, then name: Google sends the
+--    last two), else the local part, as before.
 --
 -- 4) D5: get_pending_league_board(code) — the public board's payload for a
 --    signed-in user whose latest request in that league is PENDING or
@@ -114,6 +123,7 @@ DECLARE
   v_found   boolean;
   v_member  boolean;
   v_invited boolean;            -- an admin-invited friend (joined_at NULL, not left)
+  v_left    boolean;            -- was in the league: left or was removed
   v_pending text;               -- 'new' | 'reclaim' when this call asks instead
   v_req     uuid;
 BEGIN
@@ -133,6 +143,8 @@ BEGIN
   v_invited := EXISTS (SELECT 1 FROM public.league_members
                         WHERE league_id = v_l.id AND user_id = v_uid
                           AND joined_at IS NULL AND left_at IS NULL);
+  v_left := EXISTS (SELECT 1 FROM public.league_members
+                     WHERE league_id = v_l.id AND user_id = v_uid AND left_at IS NOT NULL);
   -- D1: a league admits accounts only.
   IF v_anon AND NOT v_member THEN
     IF COALESCE(p_client, 1) < 2 THEN
@@ -159,13 +171,19 @@ BEGIN
         RAISE EXCEPTION 'You are already in this league, so you can''t take %''s spot.', v_i.name
           USING ERRCODE = 'P0001', HINT = 'already_member';
       END IF;
-      SELECT name INTO v_other FROM public.league_invitees
-       WHERE league_id = v_l.id AND claimed_by = v_uid AND id <> v_i.id;
-      IF FOUND THEN
-        RAISE EXCEPTION 'You already joined this league as %.', v_other USING ERRCODE = 'P0001';
+      IF v_left THEN
+        -- Was in the league (left, removed, or released from a spot): back
+        -- in through an admin, with this spot.
+        v_pending := 'new';
+      ELSE
+        SELECT name INTO v_other FROM public.league_invitees
+         WHERE league_id = v_l.id AND claimed_by = v_uid AND id <> v_i.id;
+        IF FOUND THEN
+          RAISE EXCEPTION 'You already joined this league as %.', v_other USING ERRCODE = 'P0001';
+        END IF;
+        v_claim := true;
+        v_spot  := LEAST(v_i.handicap, v_l.handicap_cap);
       END IF;
-      v_claim := true;
-      v_spot  := LEAST(v_i.handicap, v_l.handicap_cap);
     ELSIF NOT v_member AND NOT v_invited THEN
       -- My own spot, but I left or was removed: back in through an admin.
       v_pending := 'new';
@@ -204,8 +222,9 @@ BEGIN
   END IF;
 
   IF v_pending IS NOT NULL THEN
+    -- The picked spot goes with the request (a reclaim's, or a 'new' one's).
     v_req := public.league_open_join_request(v_l.id, v_uid, v_pending,
-               CASE WHEN v_pending = 'reclaim' THEN v_i.id END, v_name, p_proposed_handicap);
+               v_i.id, v_name, p_proposed_handicap);
     RETURN jsonb_build_object('league_id', v_l.id, 'pending', true,
                               'request_id', v_req, 'kind', v_pending);
   END IF;
@@ -354,6 +373,27 @@ BEGIN
     'is_member',         (v_me.joined_at IS NOT NULL AND v_me.left_at IS NULL),
     'invitees',          public.league_invitee_list(v_l.id),
     'my_request',        v_req);
+END;
+$$;
+
+-- 5) New accounts keep the typed name ------------------------------------------------
+
+-- Body of 20260418000000 with the sign-up metadata first.
+CREATE OR REPLACE FUNCTION public.handle_new_user()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  INSERT INTO public.profiles (user_id, display_name)
+  VALUES (new.id, left(COALESCE(
+            NULLIF(btrim(new.raw_user_meta_data ->> 'display_name'), ''),
+            NULLIF(btrim(new.raw_user_meta_data ->> 'full_name'), ''),
+            NULLIF(btrim(new.raw_user_meta_data ->> 'name'), ''),
+            split_part(new.email, '@', 1)), 60))
+  ON CONFLICT (user_id) DO NOTHING;
+  RETURN new;
 END;
 $$;
 

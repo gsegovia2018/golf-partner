@@ -14,7 +14,9 @@
 --
 -- 1) league_join_requests — one row per request. kind 'reclaim' asks for a
 --    reserved spot someone already claimed (usually the player's own lost
---    account); kind 'new' asks to join without a spot. RPC-only, like
+--    account); kind 'new' asks to join, without a spot or (someone coming
+--    back after leaving or being removed) with the spot they picked, free or
+--    still theirs, which approval gives them. RPC-only, like
 --    league_invitees: RLS on, no policies, no table privileges for
 --    anon/authenticated. One pending request per (league, user).
 --    spot_holder is who held the spot when the request was made, so an
@@ -53,7 +55,10 @@
 --      other players' cards, card and member events. The 'member_transferred'
 --      event carries name, from_name and handicap: Members reads it as the
 --      new holder's claim (with Release) and words it as a transfer.
---    It refuses, changing nothing: 'card_conflict' (both accounts have a card
+--    Approve 'new' with a spot also claims it for the requester ('spot_claimed'
+--    logged by the admin), refusing 'spot_changed' if someone else holds it
+--    by then and 'has_spot' if the requester holds another.
+--    A reclaim refuses, changing nothing: 'card_conflict' (both accounts have a card
 --    taking the same month), 'spot_changed' (the spot was released or
 --    re-claimed since the request), 'last_admin' (the old account is the only
 --    admin), 'has_spot' (the target already holds another spot here).
@@ -81,10 +86,10 @@ CREATE TABLE IF NOT EXISTS public.league_join_requests (
   decided_by         uuid REFERENCES auth.users(id) ON DELETE SET NULL
 );
 
--- A reclaim names its spot; a new request has none.
+-- A reclaim names its spot; a new request may (the spot picked on coming back).
 ALTER TABLE public.league_join_requests DROP CONSTRAINT IF EXISTS league_join_requests_spot_check;
 ALTER TABLE public.league_join_requests ADD CONSTRAINT league_join_requests_spot_check
-  CHECK ((kind = 'reclaim') = (invitee_id IS NOT NULL));
+  CHECK (kind <> 'reclaim' OR invitee_id IS NOT NULL);
 
 CREATE INDEX IF NOT EXISTS league_join_requests_league_idx
   ON public.league_join_requests (league_id, status, created_at);
@@ -137,12 +142,20 @@ BEGIN
     RAISE EXCEPTION 'Keep your name under 60 characters.' USING ERRCODE = 'P0001';
   END IF;
 
-  IF p_kind = 'reclaim' THEN
+  IF p_kind = 'reclaim' OR p_invitee IS NOT NULL THEN
     SELECT * INTO v_i FROM public.league_invitees
      WHERE id = p_invitee AND league_id = p_league;
     IF NOT FOUND THEN
       RAISE EXCEPTION 'That spot is not in this league.' USING ERRCODE = 'P0001';
     END IF;
+  END IF;
+  -- A new request with a spot: one that is free, or still the requester's.
+  IF p_kind = 'new' AND p_invitee IS NOT NULL
+     AND v_i.claimed_by IS NOT NULL AND v_i.claimed_by <> p_user THEN
+    RAISE EXCEPTION 'That spot has changed since the request was made.'
+      USING ERRCODE = 'P0001', HINT = 'spot_changed';
+  END IF;
+  IF p_kind = 'reclaim' THEN
     IF v_i.claimed_by IS NULL THEN
       RAISE EXCEPTION 'Nobody has claimed that spot.' USING ERRCODE = 'P0001', HINT = 'not_claimed';
     END IF;
@@ -151,12 +164,15 @@ BEGIN
     END IF;
   END IF;
 
+  -- The name the admin reads: the one typed, else the profile's (a request
+  -- re-sent from the app after a cancel has no typed name).
+  v_name := COALESCE(v_name, public.league_user_name(p_user));
+
   -- The same request again (same kind and spot): refresh it, tell nobody.
   SELECT * INTO v_prev FROM public.league_join_requests
    WHERE league_id = p_league AND user_id = p_user AND status = 'pending'
      FOR UPDATE;
-  IF FOUND AND v_prev.kind = p_kind
-     AND v_prev.invitee_id IS NOT DISTINCT FROM (CASE WHEN p_kind = 'reclaim' THEN v_i.id END) THEN
+  IF FOUND AND v_prev.kind = p_kind AND v_prev.invitee_id IS NOT DISTINCT FROM v_i.id THEN
     UPDATE public.league_join_requests
        SET display_name = v_name, proposed_handicap = p_proposed_handicap,
            spot_holder = CASE WHEN p_kind = 'reclaim' THEN v_i.claimed_by END
@@ -168,7 +184,7 @@ BEGIN
     (league_id, user_id, kind, invitee_id, spot_holder, display_name, proposed_handicap)
   VALUES
     (p_league, p_user, p_kind,
-     CASE WHEN p_kind = 'reclaim' THEN v_i.id END,
+     v_i.id,
      CASE WHEN p_kind = 'reclaim' THEN v_i.claimed_by END,
      v_name, p_proposed_handicap)
   ON CONFLICT (league_id, user_id) WHERE status = 'pending' DO UPDATE
@@ -461,6 +477,8 @@ DECLARE
   v_old     numeric(4,1);
   v_found   boolean := false;
   v_cards   int;
+  v_i       public.league_invitees%ROWTYPE;
+  v_other   text;
 BEGIN
   IF v_uid IS NULL THEN
     RAISE EXCEPTION 'Must be signed in' USING ERRCODE = '42501';
@@ -489,6 +507,22 @@ BEGIN
     IF public.league_is_member(v_l.id, v_r.user_id) THEN
       RAISE EXCEPTION '% is already in this league.', v_name USING ERRCODE = 'P0001', HINT = 'already_member';
     END IF;
+    -- The spot picked on coming back: still free (or theirs), and their only one.
+    IF v_r.invitee_id IS NOT NULL THEN
+      SELECT * INTO v_i FROM public.league_invitees
+       WHERE id = v_r.invitee_id AND league_id = v_l.id
+         FOR UPDATE;
+      IF NOT FOUND OR (v_i.claimed_by IS NOT NULL AND v_i.claimed_by <> v_r.user_id) THEN
+        RAISE EXCEPTION 'That spot has changed since the request was made.'
+          USING ERRCODE = 'P0001', HINT = 'spot_changed';
+      END IF;
+      SELECT name INTO v_other FROM public.league_invitees
+       WHERE league_id = v_l.id AND claimed_by = v_r.user_id AND id <> v_i.id;
+      IF FOUND THEN
+        RAISE EXCEPTION 'That player already holds % in this league.', v_other
+          USING ERRCODE = 'P0001', HINT = 'has_spot';
+      END IF;
+    END IF;
     v_hcp := CASE WHEN COALESCE(p_handicap, v_r.proposed_handicap) IS NULL THEN NULL
                   ELSE LEAST(COALESCE(p_handicap, v_r.proposed_handicap), v_l.handicap_cap) END;
     SELECT league_handicap, true INTO v_old, v_found
@@ -507,6 +541,14 @@ BEGIN
     IF v_hcp IS NOT NULL THEN
       INSERT INTO public.league_handicap_events (league_id, user_id, old, new, reason, by_user)
       VALUES (v_l.id, v_r.user_id, v_old, v_hcp, 'set', v_uid);
+    END IF;
+    IF v_r.invitee_id IS NOT NULL AND v_i.claimed_by IS NULL THEN
+      UPDATE public.league_invitees SET claimed_by = v_r.user_id, claimed_at = now()
+       WHERE id = v_i.id;
+      INSERT INTO public.league_member_events (league_id, kind, user_id, invitee_id, actor_user_id, data)
+      VALUES (v_l.id, 'spot_claimed', v_r.user_id, v_i.id, v_uid,
+              jsonb_build_object('spot_name', v_i.name, 'name', public.league_user_name(v_r.user_id),
+                                 'handicap', v_hcp));
     END IF;
   END IF;
 

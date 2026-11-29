@@ -565,6 +565,32 @@ SELECT 'spot_changed changes nothing: request pending, Y not a member, spot uncl
        r.status
   FROM public.league_join_requests r WHERE r.id = (SELECT v::uuid FROM jr_ctx WHERE k='req:Y');
 
+-- 9b) C asks again after cancelling, from the app (no typed name) -----------------------------
+RESET ROLE;
+INSERT INTO jr_ctx
+SELECT 'req:C2', public.league_open_join_request((SELECT v::uuid FROM jr_ctx WHERE k='league'),
+         'd1000000-0000-4000-8000-000000000005', 'new', NULL, NULL, 15)::text;
+INSERT INTO jr_smoke (name, ok, detail)
+SELECT 'a request re-sent after a cancel is a new row named after the profile',
+       r.id <> (SELECT v::uuid FROM jr_ctx WHERE k='req:C') AND r.status = 'pending'
+   AND r.display_name = 'Carla Real',
+       concat_ws(' / ', r.status, r.display_name)
+  FROM public.league_join_requests r WHERE r.id = (SELECT v::uuid FROM jr_ctx WHERE k='req:C2');
+
+-- A new request may carry a free spot (someone coming back), not one held by another.
+DO $$
+DECLARE v_hint text;
+BEGIN
+  PERFORM public.league_open_join_request((SELECT v::uuid FROM jr_ctx WHERE k='league'),
+            'd1000000-0000-4000-8000-000000000005', 'new',
+            (SELECT v::uuid FROM jr_ctx WHERE k='inv:Kiko Spot'), NULL, NULL);
+  INSERT INTO jr_smoke (name, ok, detail) VALUES ('a new request with someone else''s spot is spot_changed', false, 'no error');
+EXCEPTION WHEN others THEN
+  GET STACKED DIAGNOSTICS v_hint = PG_EXCEPTION_HINT;
+  INSERT INTO jr_smoke (name, ok, detail) VALUES ('a new request with someone else''s spot is spot_changed',
+    SQLSTATE = 'P0001' AND v_hint = 'spot_changed', SQLERRM);
+END $$;
+
 -- 10) Shape and grants ----------------------------------------------------------------------
 INSERT INTO jr_smoke (name, ok, detail)
 SELECT 'grants: authenticated runs the four RPCs, anon none, nobody the internal ones',

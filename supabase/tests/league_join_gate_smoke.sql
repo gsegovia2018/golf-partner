@@ -364,8 +364,10 @@ BEGIN
 END $$;
 RESET ROLE;
 INSERT INTO jg_smoke (name, ok, detail)
-SELECT 'O is not back yet; the spot is still O''s; the re-send logged and notified nothing new',
+SELECT 'O is not back yet; the spot is still O''s and on the request; the re-send logged and notified nothing new',
        NOT public.league_is_member((SELECT v::uuid FROM jg_ctx WHERE k='league'), 'd2000000-0000-4000-8000-000000000003')
+   AND (SELECT kind = 'new' AND invitee_id = (SELECT v::uuid FROM jg_ctx WHERE k='inv:Pablo Spot')
+          FROM public.league_join_requests WHERE id = (SELECT v::uuid FROM jg_ctx WHERE k='req:O'))
    AND (SELECT claimed_by FROM public.league_invitees
          WHERE id = (SELECT v::uuid FROM jg_ctx WHERE k='inv:Pablo Spot')) = 'd2000000-0000-4000-8000-000000000003'
    AND (SELECT count(*) FROM public.league_member_events
@@ -449,6 +451,65 @@ SELECT 'old app refusals wrote nothing; its free spot is a membership',
    AND (SELECT claimed_by FROM public.league_invitees
          WHERE id = (SELECT v::uuid FROM jg_ctx WHERE k='inv:Old App Spot')) = 'd2000000-0000-4000-8000-000000000007',
        NULL;
+
+-- 8d) Released from a spot, R picks it again: a request, and approval gives it back -----------
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims', '{"sub":"d2000000-0000-4000-8000-00000000000a","role":"authenticated","is_anonymous":false}', true);
+SELECT public.release_league_invitee((SELECT v::uuid FROM jg_ctx WHERE k='league'),
+                                     (SELECT v::uuid FROM jg_ctx WHERE k='inv:Old App Spot'));
+SELECT set_config('request.jwt.claims', '{"sub":"d2000000-0000-4000-8000-000000000007","role":"authenticated","is_anonymous":false}', true);
+DO $$
+DECLARE r jsonb;
+BEGIN
+  r := public.join_league((SELECT v FROM jg_ctx WHERE k='code'), 16, NULL,
+                          (SELECT v::uuid FROM jg_ctx WHERE k='inv:Old App Spot'), 2);
+  INSERT INTO jg_ctx VALUES ('req:R', r->>'request_id');
+  INSERT INTO jg_smoke (name, ok, detail) VALUES ('a released player picking the freed spot gets a new request',
+    (r->>'pending')::boolean AND r->>'kind' = 'new', r::text);
+END $$;
+RESET ROLE;
+INSERT INTO jg_smoke (name, ok, detail)
+SELECT 'R is not back; the spot stays free; the request records it',
+       NOT public.league_is_member((SELECT v::uuid FROM jg_ctx WHERE k='league'), 'd2000000-0000-4000-8000-000000000007')
+   AND (SELECT claimed_by IS NULL FROM public.league_invitees
+         WHERE id = (SELECT v::uuid FROM jg_ctx WHERE k='inv:Old App Spot'))
+   AND (SELECT invitee_id = (SELECT v::uuid FROM jg_ctx WHERE k='inv:Old App Spot') AND spot_holder IS NULL
+          FROM public.league_join_requests WHERE id = (SELECT v::uuid FROM jg_ctx WHERE k='req:R')),
+       NULL;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims', '{"sub":"d2000000-0000-4000-8000-00000000000a","role":"authenticated","is_anonymous":false}', true);
+SELECT public.decide_league_join_request((SELECT v::uuid FROM jg_ctx WHERE k='req:R'), true, 19);
+RESET ROLE;
+INSERT INTO jg_smoke (name, ok, detail)
+SELECT 'approved: R is back on 19 and holds the spot again, the claim logged by the admin',
+       public.league_is_member((SELECT v::uuid FROM jg_ctx WHERE k='league'), 'd2000000-0000-4000-8000-000000000007')
+   AND (SELECT league_handicap FROM public.league_members
+         WHERE league_id = (SELECT v::uuid FROM jg_ctx WHERE k='league')
+           AND user_id = 'd2000000-0000-4000-8000-000000000007') = 19.0
+   AND (SELECT claimed_by FROM public.league_invitees
+         WHERE id = (SELECT v::uuid FROM jg_ctx WHERE k='inv:Old App Spot')) = 'd2000000-0000-4000-8000-000000000007'
+   AND EXISTS (SELECT 1 FROM public.league_member_events
+                WHERE league_id = (SELECT v::uuid FROM jg_ctx WHERE k='league') AND kind = 'spot_claimed'
+                  AND user_id = 'd2000000-0000-4000-8000-000000000007'
+                  AND actor_user_id = 'd2000000-0000-4000-8000-00000000000a'),
+       NULL;
+
+-- 8e) A new account is named as typed (sign-up metadata), Google's name, else the email ------
+INSERT INTO auth.users (id, instance_id, aud, role, email, is_anonymous, raw_user_meta_data, created_at, updated_at)
+VALUES ('d2000000-0000-4000-8000-000000000011', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated',
+        'lucia.jg@example.invalid', false, '{"full_name":"Lucía Ortega","display_name":"Lucía Ortega"}', now(), now()),
+       ('d2000000-0000-4000-8000-000000000012', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated',
+        'gus.jg@example.invalid', false, '{"name":"Gus Google","full_name":"Gus Google","avatar_url":"x"}', now(), now()),
+       ('d2000000-0000-4000-8000-000000000013', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated',
+        'plain.jg@example.invalid', false, '{}', now(), now());
+INSERT INTO jg_smoke (name, ok, detail)
+SELECT 'new profiles: the typed name, the Google name, else the email''s local part',
+       (SELECT display_name FROM public.profiles WHERE user_id = 'd2000000-0000-4000-8000-000000000011') = 'Lucía Ortega'
+   AND (SELECT display_name FROM public.profiles WHERE user_id = 'd2000000-0000-4000-8000-000000000012') = 'Gus Google'
+   AND (SELECT display_name FROM public.profiles WHERE user_id = 'd2000000-0000-4000-8000-000000000013') = 'plain.jg',
+       (SELECT string_agg(display_name, ' | ') FROM public.profiles
+         WHERE user_id IN ('d2000000-0000-4000-8000-000000000011', 'd2000000-0000-4000-8000-000000000012',
+                           'd2000000-0000-4000-8000-000000000013'));
 
 -- 9) Grants -------------------------------------------------------------------------------
 INSERT INTO jg_smoke (name, ok, detail)
