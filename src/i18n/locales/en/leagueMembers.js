@@ -144,4 +144,6 @@ export default {
   'league.members.newDone': '{name} is in the league',
   // A reclaim the admin approved (member_transferred).
   'league.members.histTransferred': '{spot}\'s spot moved from account "{from}" to "{name}"',
+  // The admin types a requester's handicap.
+  'league.members.hcpEnter': 'Enter a handicap',
 };

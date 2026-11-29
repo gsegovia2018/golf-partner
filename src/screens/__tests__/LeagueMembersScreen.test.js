@@ -362,7 +362,7 @@ describe('LeagueMembersScreen', () => {
       store.listLeagueJoinRequests.mockResolvedValue([{ ...NEW, proposedHandicap: null }]);
       const { getByText, getByLabelText } = renderScreen();
       await waitFor(() => getByText('REQUESTS · 1'));
-      expect(getByText('Enter your handicap')).toBeTruthy();
+      expect(getByText('Enter a handicap')).toBeTruthy();
       fireEvent.press(getByText('Approve'));
       fireEvent.changeText(getByLabelText('Proposed handicap, Carlos Méndez'), 'abc');
       expect(getByText('Enter a number like 18.4')).toBeTruthy();

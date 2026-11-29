@@ -29,11 +29,31 @@ describe('JoinRequestsSection', () => {
     const utils = render(wrap(
       <JoinRequestsSection requests={[{ ...NEW, proposedHandicap: null }, reclaim]} handicapCap={30} onDecide={onDecide} />,
     ));
-    expect(utils.getByText('Enter your handicap')).toBeTruthy();
+    expect(utils.getByText('Enter a handicap')).toBeTruthy();
     const [approveNew, approveReclaim] = utils.getAllByText('Approve');
     fireEvent.press(approveNew);
     expect(onDecide).not.toHaveBeenCalled();
     fireEvent.press(approveReclaim);
     expect(onDecide).toHaveBeenCalledWith(reclaim, true, null);
+  });
+});
+
+describe('JoinRequestsSection in Spanish', () => {
+  const { setLanguagePref } = require('../../../i18n');
+  afterEach(() => setLanguagePref('en'));
+
+  test('the proposal shows with a decimal comma and either separator is read', async () => {
+    await setLanguagePref('es');
+    const onDecide = jest.fn();
+    const utils = render(wrap(<JoinRequestsSection requests={[NEW]} handicapCap={30} onDecide={onDecide} />));
+    const field = utils.getByLabelText('Hándicap propuesto, Carlos Méndez');
+    expect(field.props.value).toBe('18,4');
+    fireEvent.press(utils.getByText('Aprobar'));
+    expect(onDecide).toHaveBeenLastCalledWith(NEW, true, 18.4);
+    fireEvent.changeText(field, '21.5');
+    fireEvent.press(utils.getByText('Aprobar'));
+    expect(onDecide).toHaveBeenLastCalledWith(NEW, true, 21.5);
+    fireEvent.changeText(field, '');
+    expect(utils.getByText('Escribe un hándicap')).toBeTruthy();
   });
 });

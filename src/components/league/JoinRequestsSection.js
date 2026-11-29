@@ -49,7 +49,8 @@ function RequestBlock({
   const { theme } = useTheme();
   const t = useT();
   const reclaim = r.kind === 'reclaim';
-  const proposedText = r.proposedHandicap == null ? '' : String(r.proposedHandicap);
+  // In the viewer's notation ("18,4" in Spanish); either separator is read back.
+  const proposedText = r.proposedHandicap == null ? '' : formatNumber(r.proposedHandicap, { decimals: 1 });
   const [hcpText, setHcpText] = useState(proposedText);
   // The player sent another figure meanwhile: start from theirs again.
   useEffect(() => { setHcpText(proposedText); }, [proposedText]);
@@ -59,7 +60,7 @@ function RequestBlock({
   const off = busy || locked;
   const hcp = reclaim ? null : parseMemberHandicap(hcpText, handicapCap);
   const hcpError = reclaim || hcp != null ? null
-    : t(hcpText.trim() === '' ? 'league.join.hcpLabelEnter' : 'league.join.hcpLabelNumber');
+    : t(hcpText.trim() === '' ? 'league.members.hcpEnter' : 'league.join.hcpLabelNumber');
   const approveOff = off || !!hcpError;
 
   const approve = () => { if (!hcpError) onDecide(r, true, hcp); };
