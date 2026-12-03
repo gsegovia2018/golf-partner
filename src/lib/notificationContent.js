@@ -326,6 +326,16 @@ export function renderNotification(type, data = {}, lang = getLanguage()) {
           : T('notif.reopened.noOwner', { actor, card }),
       };
     }
+    // To the admins: a late card (its month closed) waits for their approval.
+    case 'league_card_late': {
+      const name = data.owner_name || data.actor_name || T('notif.fallback.memberCap');
+      const month = monthName(data.month, lang);
+      return {
+        icon: 'clock',
+        title: T('notif.late.title'),
+        body: month ? T('notif.late.body', { name, month }) : T('notif.late.noMonth', { name }),
+      };
+    }
     case 'league_card_approved': {
       const actor = data.actor_name || T('notif.fallback.admin');
       const card = fullCard(data, T, lang);
@@ -498,6 +508,13 @@ export function notificationLink(type, data = {}) {
         return { screen: 'RoundSummary', params: { tournamentId: data.tournament_id, roundId: data.round_id } };
       }
       return { screen: 'LeagueBoard', params: { leagueId: data.league_id } };
+    // A late card opens on the card, where the admin approves or rejects it.
+    case 'league_card_late': {
+      const m = /^\d{4}-\d{2}/.exec(String(data.month ?? ''));
+      return m && data.owner_id
+        ? { screen: 'LeagueCard', params: { leagueId: data.league_id, month: m[0], userId: data.owner_id } }
+        : { screen: 'LeagueBoard', params: { leagueId: data.league_id } };
+    }
     case 'league_card_confirmed':
     case 'league_marker_confirmed':
     case 'league_month_reminder':

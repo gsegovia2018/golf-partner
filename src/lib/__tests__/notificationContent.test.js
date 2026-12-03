@@ -481,3 +481,35 @@ describe('renderNotification in Spanish', () => {
     expect(es('something_else', {})).toEqual({ icon: 'bell', title: 'Notificación', body: '' });
   });
 });
+
+describe('late card notification (20261203000000)', () => {
+  const data = {
+    league_id: 'L1', league_name: 'Mulligan', actor_name: 'Pablo', owner_id: 'u-pablo', owner_name: 'Pablo Ruiz',
+    month: '2026-11-01', card_id: 'c1', late_at: '2026-12-04T10:00:00Z',
+  };
+
+  test('tells the admins who posted which month late, in both languages, push and inbox alike', () => {
+    expect(renderNotification('league_card_late', data, 'es')).toEqual({
+      icon: 'clock', title: 'Tarjeta presentada tarde', body: 'Pablo Ruiz ha presentado tarde su tarjeta de noviembre',
+    });
+    expect(renderNotification('league_card_late', data, 'en').body).toBe('Pablo Ruiz posted their November card late');
+    expect(renderNotification('league_card_late', { ...data, month: null }, 'en').body).toBe('Pablo Ruiz posted a card late');
+    expect(renderPushText('league_card_late', data, 'es')).toEqual({
+      title: 'Tarjeta presentada tarde', body: 'Pablo Ruiz ha presentado tarde su tarjeta de noviembre',
+    });
+  });
+
+  test("opens the owner's card of that month; the board without one", () => {
+    expect(notificationLink('league_card_late', data))
+      .toEqual({ screen: 'LeagueCard', params: { leagueId: 'L1', month: '2026-11', userId: 'u-pablo' } });
+    expect(notificationLink('league_card_late', { ...data, owner_id: null }))
+      .toEqual({ screen: 'LeagueBoard', params: { leagueId: 'L1' } });
+  });
+
+  test('send-push knows it: same link, league category, the admin-actions switch', () => {
+    const src = require('fs').readFileSync(require('path').join(__dirname, '../../../supabase/functions/send-push/index.ts'), 'utf8');
+    expect(src).toContain("  league_card_late: 'league',");
+    expect(src).toContain("  league_card_late: 'league_card_voided',");
+    expect(src).toMatch(/\n {2}league_card_late: \(d\) =>/);
+  });
+});

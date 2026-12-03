@@ -84,6 +84,14 @@ const DEEP_LINKS: Record<string, (d: Data) => DeepLink> = {
   league_card_voided: leagueBoard,
   league_card_reopened: leagueBoard,
   league_card_approved: leagueBoard,
+  // 20261203000000 (late cards, to the admins): the card, to approve or reject it.
+  // Mirrors notificationLink.
+  league_card_late: (d) => {
+    const m = /^\d{4}-\d{2}/.exec(String(d.month ?? ''));
+    return m && d.owner_id
+      ? { screen: 'LeagueCard', params: { leagueId: d.league_id, month: m[0], userId: d.owner_id } }
+      : leagueBoard(d);
+  },
   league_handicap_changed: leagueBoard,
   league_member_removed: (d) => (d.you ? { screen: 'Notifications' } : leagueBoard(d)),
   league_spot_claimed: leagueBoard,
@@ -124,6 +132,7 @@ const CATEGORY_BY_TYPE: Record<string, 'scores' | 'invites' | 'media' | 'league'
   league_card_voided: 'league',
   league_card_reopened: 'league',
   league_card_approved: 'league',
+  league_card_late: 'league',
   league_handicap_changed: 'league',
   league_member_removed: 'league',
   league_spot_claimed: 'league',
@@ -142,6 +151,7 @@ const LEAGUE_PUSH_PREF_OF: Record<string, string> = {
   league_card_auto_withdrawn: 'league_post_reminder',
   league_card_reopened: 'league_card_voided',
   league_card_approved: 'league_card_voided',
+  league_card_late: 'league_card_voided',
   league_member_removed: 'league_spot_claimed',
   league_spot_released: 'league_spot_claimed',
   league_role_changed: 'league_spot_claimed',

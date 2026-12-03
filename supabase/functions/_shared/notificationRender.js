@@ -305,6 +305,14 @@ export function renderPushText(type, data = {}, locale = 'en') {
           : T('notif.reopened.noOwner', { actor: admin, card }),
       };
     }
+    case 'league_card_late': {
+      const name = d.owner_name || d.actor_name || T('notif.fallback.memberCap');
+      const month = monthName(d.month, lang);
+      return {
+        title: T('notif.late.title'),
+        body: month ? T('notif.late.body', { name, month }) : T('notif.late.noMonth', { name }),
+      };
+    }
     case 'league_card_approved': {
       const card = fullCard(d, T, lang);
       return {

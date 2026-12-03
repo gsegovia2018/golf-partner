@@ -30,6 +30,8 @@ export const LEAGUE_PREF_OF = {
   league_card_auto_withdrawn: 'league_post_reminder',
   league_card_reopened: 'league_card_voided',
   league_card_approved: 'league_card_voided',
+  // 20261203000000: a late card asks the admins to approve (or void) it.
+  league_card_late: 'league_card_voided',
   league_member_removed: 'league_spot_claimed',
   league_spot_released: 'league_spot_claimed',
   league_role_changed: 'league_spot_claimed',
