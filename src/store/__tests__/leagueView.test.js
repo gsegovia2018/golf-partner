@@ -674,6 +674,38 @@ describe('card actions menu', () => {
     expect(cardActions(null, owner, {}, NOW_A)).toEqual([]);
   });
 
+  test('a late card in its late window: approve and reject stay open, the rest keeps the closed month', () => {
+    // 4 November, Madrid: October is closed and in its late window.
+    const NOV_4 = new Date('2026-11-04T10:00:00Z');
+    const late = {
+      ...base, userId: 'javi', status: 'submitted', source: 'app', teeTime: null,
+      month: '2026-10-01', monthKey: '2026-10', notAnnounced: true, lateAt: '2026-11-04T09:00:00Z',
+    };
+    const items = cardActions(late, admin, {}, NOV_4);
+    expect(kinds(items)).toEqual(['reject', 'reopen', 'approve']);
+    expect(by(items, 'reject')).toMatchObject({
+      enabled: true, tone: 'danger', sub: { key: 'league.actions.reject.sub', params: { monthKey: '2026-10' } },
+    });
+    expect(by(items, 'approve')).toMatchObject({ enabled: true, sub: { key: 'league.actions.approve.sub' } });
+    expect(by(items, 'reopen')).toMatchObject({ enabled: false, sub: { key: 'league.actions.monthClosed' } });
+    // Not late: the closed month disables everything, as before.
+    const old = { ...late, lateAt: null };
+    expect(kinds(cardActions(old, admin, {}, NOV_4))).toEqual(['void', 'reopen', 'approve']);
+    cardActions(old, admin, {}, NOV_4).forEach((i) => expect(i.enabled).toBe(false));
+    // Two months back, the late window is over too.
+    const DEC_10 = new Date('2026-12-10T10:00:00Z');
+    expect(kinds(cardActions(late, admin, {}, DEC_10))).toEqual(['void', 'reopen', 'approve']);
+    cardActions(late, admin, {}, DEC_10).forEach((i) => expect(i.enabled).toBe(false));
+    // The owner of a late card gets no admin action; a plain member no menu.
+    expect(cardActions(late, { isOwner: true, isAdmin: false }, {}, NOV_4)).toEqual([]);
+  });
+
+  test('cardStatus flags a late card waiting for approval', () => {
+    const late = { status: 'confirmed', points: 30, lateAt: '2026-11-04T09:00:00Z', notAnnounced: true };
+    expect(cardStatus(late).flag).toEqual({ key: 'league.view.flag.late' });
+    expect(cardStatus({ ...late, approvedAt: 'x' }).flag).toEqual({ key: 'league.view.flag.notAnnounced' });
+  });
+
   test('autoWithdrawNote only for an app card with no first shot', () => {
     const app = { source: 'app', status: 'playing', announcedAt: '2026-10-13T08:00:00Z', firstShotAt: null, postBy: null };
     expect(autoWithdrawNote(app, when)).toEqual({ key: 'league.actions.withdraw.auto', params: { at: '@2026-10-14T08:00' } });

@@ -4,9 +4,10 @@
 // button. An in-app sheet rather than Alert.alert, which does nothing on web.
 //
 // Parent runs the action in `onConfirm` and passes back `busy` and `error`.
-// kind: 'reschedule' | 'withdraw' | 'void' | 'reopen' | 'approve'.
+// kind: 'reschedule' | 'withdraw' | 'void' | 'reject' | 'reopen' | 'approve'
+// ('reject' is the void of a late card, 20261203000000: its month stays without one).
 // onConfirm gets the new tee time (ISO) for reschedule, the reason text for
-// void, nothing otherwise.
+// void and reject, nothing otherwise.
 import React, { useEffect, useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator } from 'react-native';
 import { useTheme } from '../../theme/ThemeContext';
@@ -74,7 +75,7 @@ export default function CardActionSheet({
   } else if (kind === 'approve') {
     copy = {
       title: t('league.actions.approve.sheetTitle', { name: who }),
-      lead: t('league.actions.approve.lead'),
+      lead: card?.lateAt ? t('league.actions.approve.leadLate', { month: monthLabel }) : t('league.actions.approve.lead'),
       consequence: t('league.actions.approve.consequence', {
         name: who,
         score: scoreText,
@@ -109,11 +110,21 @@ export default function CardActionSheet({
       danger: true,
     };
   }
+  if (kind === 'reject') {
+    copy = {
+      title: t('league.actions.reject.sheetTitle', { name: who }),
+      lead: t('league.actions.void.lead'),
+      consequence: t('league.actions.reject.consequence', { month: monthLabel }),
+      then: t(isOwn ? 'league.actions.reject.thenOwn' : 'league.actions.reject.then', { name: who, month: monthLabel }),
+      action: t('league.actions.reject.title'),
+      danger: true,
+    };
+  }
   const disabled = busy || (kind === 'reschedule' && !newTee) || !kind;
   const confirm = () => {
     if (disabled) return;
     if (kind === 'reschedule') onConfirm(newTee);
-    else if (kind === 'void') onConfirm(voidReasonText(reasonLabel, note));
+    else if (kind === 'void' || kind === 'reject') onConfirm(voidReasonText(reasonLabel, note));
     else onConfirm();
   };
 
@@ -131,7 +142,7 @@ export default function CardActionSheet({
           min={localDateText()}
         />
       )}
-      {kind === 'void' && (
+      {(kind === 'void' || kind === 'reject') && (
         <>
           <Text style={s.fieldLabel}>{t('league.actions.void.reason')}</Text>
           <View style={s.chips}>

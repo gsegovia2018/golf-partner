@@ -21,6 +21,8 @@ const RUN = {
   approve: (card) => approveLeagueCard(card.id),
   withdraw: (card) => withdrawLeagueCard(card.id),
   void: (card, reason) => voidLeagueCard(card.id, reason),
+  // Rejecting a late card is voiding it (20261203000000, L2).
+  reject: (card, reason) => voidLeagueCard(card.id, reason),
 };
 
 export default function LeagueCardActions({

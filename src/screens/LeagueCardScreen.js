@@ -19,7 +19,7 @@ import { useAuth } from '../context/AuthContext';
 import { useLeague } from '../hooks/useLeague';
 import { useMinuteClock } from '../hooks/useMinuteClock';
 import { useCardEvents } from '../hooks/useCardEvents';
-import { useT, tr, formatNumber } from '../i18n';
+import { useT, tr, formatNumber, formatDate } from '../i18n';
 import { semantic, onDeep } from '../theme/tokens';
 import { withAlpha } from '../theme/alpha';
 import { getLeagueProofUrl } from '../store/leagueStore';
@@ -92,7 +92,7 @@ export default function LeagueCardScreen({ navigation, route }) {
   // A flick to another card closes anything open for this one.
   const flickTo = (step) => { setMenuOpen(false); setShareOpen(false); setNotice(null); setShownUser(cards[idx + step].userId); };
   const afterAction = async (kind) => {
-    setNotice(kind === 'withdraw' || kind === 'void' ? `league.actions.${kind}.done` : null);
+    setNotice(['withdraw', 'void', 'reject'].includes(kind) ? `league.actions.${kind}.done` : null);
     setVersion((v) => v + 1);
     await reload();
   };
@@ -141,6 +141,9 @@ export default function LeagueCardScreen({ navigation, route }) {
   const valueKey = !ranked ? t('league.cardScreen.notRanked') : t(format === 'medal_net' ? 'league.card.netToPar' : format === 'medal_gross' ? 'league.card.grossToPar' : 'league.card.stableford');
   const diffKey = (base) => (medal ? `${base}Medal` : base);
   const handTee = card.teeVerified === false;
+  // A late card (posted after its month closed): it waits for an admin.
+  const lateChip = card.lateAt ? t('league.late.chip', { date: formatDate(card.lateAt, 'day') }) : null;
+  const approver = isAdmin && (!isOwner || !otherAdmin);
   const standing = scored && !awaiting && !missed
     ? monthStanding(data, month, card.userId, now) : null;
   const cells = standing ? standingCells(standing, { month, current: month === currentMonthKey(now) }) : null;
@@ -230,6 +233,7 @@ export default function LeagueCardScreen({ navigation, route }) {
                 {handTee
                   ? <View style={l.heroChip}><Text style={[l.heroChipText, l.heroWarn]}>{t('league.card.teeByHand')}</Text></View>
                   : <View style={l.heroChip}><Text style={l.heroChipText}>{badge}</Text></View>}
+                {!!lateChip && <View style={l.heroChip}><Text style={[l.heroChipText, l.heroWarn]}>{lateChip}</Text></View>}
               </View>
               <Text style={l.heroMeta}>
                 {[card.playingHandicap != null ? t('league.card.handicaps', { playing: card.playingHandicap }) : null,
@@ -241,7 +245,12 @@ export default function LeagueCardScreen({ navigation, route }) {
               <View style={s.card}>
                 {handTee && <Text style={s.text}>{t('league.card.teeByHandNote')}</Text>}
                 {card.notAnnounced && <Text style={s.text}>{t('league.cardScreen.notAnnounced')}</Text>}
-                {awaiting && <Text style={s.text}>{t('league.cardScreen.awaitingNote')}</Text>}
+                {awaiting && (
+                  <Text style={s.text}>
+                    {!card.lateAt ? t('league.cardScreen.awaitingNote')
+                      : approver ? t('league.late.adminNote') : t('league.late.ownerNote')}
+                  </Text>
+                )}
               </View>
             )}
           </>

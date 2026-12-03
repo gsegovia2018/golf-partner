@@ -5,6 +5,7 @@ import { countsTowardStandings, isLive, isPosted, isVoid } from './leagueCardPha
 import {
   cardMonth, isMissed, needsApproval, deadlineInfo, takesMonth, canReschedule, canWithdraw, autoWithdrawAt,
   isMonthClosed, OFFAPP_NOTICE_HOURS, MAX_RESCHEDULES, POST_WINDOW_HOURS, madridDay, postOpensLater,
+  lateWindowOpen,
 } from './leagueRules';
 import { seasonPhase } from './leagueSetup';
 import {
@@ -467,6 +468,9 @@ export function cardActions(card, viewer, league, now = new Date(), { when = (d)
   const monthKey = String(card.monthKey ?? card.month ?? '').slice(0, 7);
   const closed = monthKey ? isMonthClosed(monthKey, now) : false;
   const closedMsg = { key: 'league.actions.monthClosed', params: { monthKey } };
+  // A late card in its month's late window (20261203000000, L4): an admin
+  // still approves it or rejects it (a void) though the month is closed.
+  const lateOpen = closed && !!card.lateAt && lateWindowOpen(monthKey, now);
   const items = [];
   const nowMs = new Date(now).getTime();
   const teeMs = card.teeTime ? new Date(card.teeTime).getTime() : NaN;
@@ -504,10 +508,17 @@ export function cardActions(card, viewer, league, now = new Date(), { when = (d)
 
   // Admins: their own card only while they are the only admin.
   if (isAdmin && (!isOwner || !otherAdmin)) {
-    items.push({
-      kind: 'void', icon: 'slash', title: { key: 'league.actions.void.title' },
-      sub: closed ? closedMsg : { key: 'league.actions.void.sub' }, enabled: !closed, tone: 'danger',
-    });
+    if (lateOpen) {
+      items.push({
+        kind: 'reject', icon: 'slash', title: { key: 'league.actions.reject.title' },
+        sub: { key: 'league.actions.reject.sub', params: { monthKey } }, enabled: true, tone: 'danger',
+      });
+    } else {
+      items.push({
+        kind: 'void', icon: 'slash', title: { key: 'league.actions.void.title' },
+        sub: closed ? closedMsg : { key: 'league.actions.void.sub' }, enabled: !closed, tone: 'danger',
+      });
+    }
     const missed = isMissed(card, now);
     // reopen_league_card refuses a card of an earlier month (past_month),
     // even while that month is still open for the rest (R12).
@@ -525,7 +536,8 @@ export function cardActions(card, viewer, league, now = new Date(), { when = (d)
     if (needsApproval(card)) {
       items.push({
         kind: 'approve', icon: 'user-check', title: { key: 'league.actions.approve.title' },
-        sub: closed ? closedMsg : { key: 'league.actions.approve.sub', params: { monthKey } }, enabled: !closed,
+        sub: closed && !lateOpen ? closedMsg : { key: 'league.actions.approve.sub', params: { monthKey } },
+        enabled: !closed || lateOpen,
       });
     }
   }
