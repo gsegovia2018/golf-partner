@@ -733,7 +733,8 @@ END;
 $$;
 
 -- Body of 20261016000000_league_integrity.sql plus late cards: a late card
--- needs an approval, given while its month is in the late window.
+-- needs an approval, given while its month is in the late window; approving
+-- a late card still 'submitted' confirms it too (confirmation 'official').
 CREATE OR REPLACE FUNCTION public.approve_league_card(p_card uuid)
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -765,8 +766,21 @@ BEGIN
       USING ERRCODE = 'P0001', HINT = 'not_needed';
   END IF;
 
+  -- L2: approving a late card that is still 'submitted' also confirms it (the
+  -- admin is its confirmation: no photo needed, e.g. for an app game). A late
+  -- card already confirmed by its photo is only approved.
   UPDATE public.league_cards
-     SET approved_by = v_uid, approved_at = v_at, updated_at = now()
+     SET approved_by = v_uid, approved_at = v_at, updated_at = now(),
+         status            = CASE WHEN v_c.late_at IS NOT NULL AND v_c.status = 'submitted'
+                                  THEN 'confirmed' ELSE status END,
+         confirmation      = CASE WHEN v_c.late_at IS NOT NULL AND v_c.status = 'submitted'
+                                  THEN 'official' ELSE confirmation END,
+         confirmed_by_user = CASE WHEN v_c.late_at IS NOT NULL AND v_c.status = 'submitted'
+                                  THEN v_uid ELSE confirmed_by_user END,
+         confirmed_by_name = CASE WHEN v_c.late_at IS NOT NULL AND v_c.status = 'submitted'
+                                  THEN public.league_user_name(v_uid) ELSE confirmed_by_name END,
+         confirmed_at      = CASE WHEN v_c.late_at IS NOT NULL AND v_c.status = 'submitted'
+                                  THEN v_at ELSE confirmed_at END
    WHERE id = p_card
   RETURNING * INTO v_c;
 

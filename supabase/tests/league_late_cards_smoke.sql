@@ -320,6 +320,13 @@ DECLARE r jsonb := public.approve_league_card(pg_temp.lc_v('cardA')::uuid);
 BEGIN
   PERFORM pg_temp.lc_ok('L2: the other admin approves the late app card', r->>'approved_at' IS NOT NULL, r::text);
 END $$;
+SELECT pg_temp.lc_ok('L2: approving a submitted late card confirms it (official, by the approver)',
+  pg_temp.lc_n(format($s$SELECT count(*) FROM public.league_cards WHERE id = %L AND status = 'confirmed'
+                         AND confirmation = 'official' AND confirmed_by_user = %L
+                         AND confirmed_by_name = 'Gil Late' AND confirmed_at IS NOT NULL$s$,
+                      pg_temp.lc_v('cardA'), pg_temp.lc_v('u:g'))) = 1);
+SELECT pg_temp.lc_ok('L2: the approved late app card counts on the board with no photo',
+  pg_temp.lc_board('a') = 1);
 
 -- 6) Privileges -----------------------------------------------------------------------------
 RESET ROLE;
