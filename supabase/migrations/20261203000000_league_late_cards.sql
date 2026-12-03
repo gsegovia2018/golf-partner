@@ -30,18 +30,29 @@
 --       withdraw, markers, QR, partner confirmation, reopen
 --       (league_assert_month_open is unchanged). Approve, void and the proof
 --       photo accept the late window for a late card only.
---   L5  The league's active admins (not the actor) are told when a late card
---       comes in: notification type 'league_card_late'.
+--   L5  The league's active admins (not the actor) are told when a card first
+--       becomes late: notification type 'league_card_late' (not again when
+--       a late card is corrected; its late_at stays the first one).
+--   L6  A late card waiting for approval stays approvable and rejectable for
+--       the rest of the season, after its late window ends too.
+--   L7  Approving a late card still 'submitted' confirms it: confirmation
+--       'admin' ("approved by an admin"), logged as 'confirmed' (how
+--       'admin_approval') then 'approved'.
+--   L8  A member who joined after the end of the late month can't post a
+--       late card for it ('joined_after_month').
 --
--- 1) league_cards.late_at timestamptz (NULL = not late).
+-- 1) league_cards.late_at timestamptz (NULL = not late); confirmation 'admin'.
 -- 2) league_month_late_open(month): month = the month before the current
 --    Madrid month AND now() >= league_month_closes_at(month).
 --    league_assert_month_open_or_late(month): the late paths' check
---    ('month_closed' otherwise, as before). Internal.
+--    ('month_closed' otherwise, as before). league_assert_joined_by(league,
+--    user, month): L8. Internal.
 -- 3) notify_league_admins: notify_league_members for the active admins only.
 -- 4) submit_league_card, add_unannounced_league_card (L3a, L3c),
 --    add_late_app_league_card (L3b).
--- 5) approve_league_card / void_league_card / attach_league_proof (L2, L4).
+-- 5) approve_league_card / void_league_card / attach_league_proof (L2, L4, L6, L7);
+--    league_confirm_card: no 'league_card_confirmed' for a late card not yet
+--    approved (it doesn't count yet).
 -- 6) league_board_payload (public and pending boards) leaves out a late card
 --    until it is approved. Members read league_cards with select *, so the
 --    client sees late_at with no reader change.
@@ -50,6 +61,11 @@
 -- 1) Column ---------------------------------------------------------------------------
 
 ALTER TABLE public.league_cards ADD COLUMN IF NOT EXISTS late_at timestamptz;
+
+-- L7: 'admin', a late card confirmed by its approval (20261013000000's list plus it).
+ALTER TABLE public.league_cards DROP CONSTRAINT IF EXISTS league_cards_confirmation_check;
+ALTER TABLE public.league_cards ADD CONSTRAINT league_cards_confirmation_check
+  CHECK (confirmation IN ('partner','qr','photo','official','marker','admin'));
 
 -- 2) Helpers (internal) -----------------------------------------------------------------
 
@@ -76,6 +92,25 @@ AS $$
 BEGIN
   IF NOT public.league_month_late_open(p_month) THEN
     PERFORM public.league_assert_month_open(p_month);
+  END IF;
+END;
+$$;
+
+-- L8: a late card for p_month needs a member who joined by the end of that
+-- month (Madrid).
+CREATE OR REPLACE FUNCTION public.league_assert_joined_by(p_league uuid, p_user uuid, p_month date)
+RETURNS void
+LANGUAGE plpgsql
+STABLE
+SET search_path = public
+AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.league_members
+              WHERE league_id = p_league AND user_id = p_user
+                AND joined_at >= (date_trunc('month', p_month::timestamp) + interval '1 month')
+                                 AT TIME ZONE 'Europe/Madrid') THEN
+    RAISE EXCEPTION 'You joined the league after %.', to_char(p_month, 'FMMonth')
+      USING ERRCODE = 'P0001', HINT = 'joined_after_month';
   END IF;
 END;
 $$;
@@ -114,6 +149,7 @@ BEGIN
   FOREACH v_sig IN ARRAY ARRAY[
     'public.league_month_late_open(date)',
     'public.league_assert_month_open_or_late(date)',
+    'public.league_assert_joined_by(uuid, uuid, date)',
     'public.notify_league_admins(uuid, uuid, text, uuid, jsonb)'
   ] LOOP
     EXECUTE format('REVOKE EXECUTE ON FUNCTION %s FROM PUBLIC, anon, authenticated', v_sig);
@@ -173,6 +209,9 @@ BEGIN
                      false);
   IF NOT v_late THEN
     PERFORM public.league_assert_month_open(v_c.month);
+  ELSE
+    -- L8: not for a month that ended before I joined.
+    PERFORM public.league_assert_joined_by(v_c.league_id, v_uid, v_c.month);
   END IF;
   -- R16: an app card is the caller's own player of the game.
   IF v_c.source = 'app' THEN
@@ -317,7 +356,8 @@ BEGIN
                               + CASE WHEN v_c.status = 'submitted' AND v_c.returned_at IS NOT NULL THEN 1 ELSE 0 END,
          marker_user_id = NULL, marker_name = NULL,
          marker_requested_at = NULL, marker_reminded_at = NULL,
-         late_at = CASE WHEN v_late THEN now() ELSE late_at END,
+         -- L5: a correction keeps the first late_at.
+         late_at = CASE WHEN v_late AND v_c.late_at IS NULL THEN now() ELSE late_at END,
          status = 'submitted', updated_at = now()
    WHERE id = p_card
   RETURNING * INTO v_new;
@@ -330,8 +370,9 @@ BEGIN
                        'after_return', v_c.status = 'submitted' AND v_c.returned_at IS NOT NULL,
                        'late', v_late));
 
-  -- L5: the admins approve (or void) a late card.
-  IF v_late THEN
+  -- L5: the admins approve (or void) a late card; told once, when it first
+  -- becomes late (not on a correction).
+  IF v_late AND v_c.late_at IS NULL THEN
     PERFORM public.notify_league_admins(v_new.league_id, v_uid, 'league_card_late', p_card,
       public.league_card_notice(v_new) || jsonb_build_object('late_at', v_new.late_at));
   END IF;
@@ -398,6 +439,10 @@ BEGIN
   -- L3a: an open month, or the previous one in its late window (a late card).
   v_late := public.league_month_late_open(v_month);
   PERFORM public.league_assert_month_open_or_late(v_month);
+  IF v_late THEN
+    -- L8: not for a month that ended before I joined.
+    PERFORM public.league_assert_joined_by(p_league, v_uid, v_month);
+  END IF;
 
   SELECT season_start, season_end INTO v_s0, v_s1 FROM public.leagues WHERE id = p_league;
   IF COALESCE(p_played_on, (p_tee_time AT TIME ZONE 'Europe/Madrid')::date) NOT BETWEEN v_s0 AND v_s1 THEN
@@ -518,6 +563,7 @@ DECLARE
   v_diff     numeric;
   v_to_par   int;
   v_new      public.league_cards%ROWTYPE;
+  v_constraint text;
 BEGIN
   IF NOT public.league_is_member(p_league, v_uid) THEN
     RAISE EXCEPTION 'You are not in this league.' USING ERRCODE = '42501';
@@ -567,6 +613,8 @@ BEGIN
       to_char(v_month, 'FMMonth')
       USING ERRCODE = 'P0001', HINT = 'month_open';
   END IF;
+  -- L8: not for a month that ended before I joined.
+  PERFORM public.league_assert_joined_by(p_league, v_uid, v_month);
 
   SELECT season_start, season_end INTO v_s0, v_s1 FROM public.leagues WHERE id = p_league;
   IF (v_ts AT TIME ZONE 'Europe/Madrid')::date NOT BETWEEN v_s0 AND v_s1 THEN
@@ -580,8 +628,8 @@ BEGIN
                 AND tournament_id = p_tournament_id AND round_id = p_round_id
                 AND player_id = p_player_id
                 AND public.league_takes_month(status, void_kind)) THEN
-    RAISE EXCEPTION 'This round is already a league card.'
-      USING ERRCODE = 'P0001', HINT = 'card_exists';
+    RAISE EXCEPTION 'This game is already a league card.'
+      USING ERRCODE = 'P0001', HINT = 'round_is_card';
   END IF;
   IF EXISTS (SELECT 1 FROM public.league_cards
               WHERE league_id = p_league AND user_id = v_uid
@@ -660,6 +708,12 @@ BEGIN
        v_diff, public.league_net_differential(v_diff, v_hcp), v_verified, v_to_par, now())
     RETURNING * INTO v_new;
   EXCEPTION WHEN unique_violation THEN
+    -- A race past the checks above: which index refused says which one.
+    GET STACKED DIAGNOSTICS v_constraint = CONSTRAINT_NAME;
+    IF v_constraint = 'league_cards_one_per_round_player' THEN
+      RAISE EXCEPTION 'This game is already a league card.'
+        USING ERRCODE = 'P0001', HINT = 'round_is_card';
+    END IF;
     RAISE EXCEPTION 'You already have your % card.', to_char(v_month, 'FMMonth')
       USING ERRCODE = 'P0001', HINT = 'card_exists';
   END;
@@ -688,7 +742,7 @@ $$;
 -- 5) Admin card actions and the proof photo (L2, L4) --------------------------------------
 
 -- Body of 20261016000000_league_integrity.sql plus late cards: an admin voids
--- (rejects) a late card while its month is in the late window.
+-- (rejects) a late card waiting for approval, after its late window too (L6).
 CREATE OR REPLACE FUNCTION public.void_league_card(p_card uuid, p_reason text)
 RETURNS void
 LANGUAGE plpgsql
@@ -708,8 +762,11 @@ BEGIN
     RAISE EXCEPTION 'Another admin has to void your own card.'
       USING ERRCODE = '42501', HINT = 'own_card';
   END IF;
-  -- L4: a late card in its late window, else the month must be open.
-  IF v_c.late_at IS NULL OR NOT public.league_month_late_open(v_c.month) THEN
+  -- L6: a late card waiting for approval is rejected any time in the season
+  -- (an archived league stays closed); any other card needs an open month.
+  IF v_c.late_at IS NOT NULL AND v_c.approved_at IS NULL AND v_c.status <> 'void' THEN
+    PERFORM public.league_assert_open(v_c.league_id);
+  ELSE
     PERFORM public.league_assert_month_open(v_c.month);
   END IF;
   IF v_c.status = 'void' THEN
@@ -733,8 +790,8 @@ END;
 $$;
 
 -- Body of 20261016000000_league_integrity.sql plus late cards: a late card
--- needs an approval, given while its month is in the late window; approving
--- a late card still 'submitted' confirms it too (confirmation 'official').
+-- needs an approval, given any time in the season (L6); approving a late card
+-- still 'submitted' confirms it too (confirmation 'admin', L7).
 CREATE OR REPLACE FUNCTION public.approve_league_card(p_card uuid)
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -742,9 +799,10 @@ SECURITY DEFINER
 SET search_path = public
 AS $$
 DECLARE
-  v_uid uuid := auth.uid();
-  v_c   public.league_cards%ROWTYPE;
-  v_at  timestamptz := now();
+  v_uid      uuid := auth.uid();
+  v_c        public.league_cards%ROWTYPE;
+  v_at       timestamptz := now();
+  v_confirms boolean;
 BEGIN
   SELECT * INTO v_c FROM public.league_cards WHERE id = p_card FOR UPDATE;
   IF NOT FOUND OR NOT public.league_is_admin(v_c.league_id, v_uid) THEN
@@ -755,10 +813,12 @@ BEGIN
       USING ERRCODE = '42501', HINT = 'own_card';
   END IF;
   PERFORM public.league_assert_open(v_c.league_id);
-  -- L4: a late card in its late window, else the month must be open.
-  IF v_c.late_at IS NULL OR NOT public.league_month_late_open(v_c.month) THEN
+  -- L6: a late card waiting for approval is approved any time in the season;
+  -- any other card needs an open month.
+  IF NOT (v_c.late_at IS NOT NULL AND v_c.approved_at IS NULL AND v_c.status <> 'void') THEN
     PERFORM public.league_assert_month_open(v_c.month);
   END IF;
+  v_confirms := v_c.late_at IS NOT NULL AND v_c.status = 'submitted';
   IF NOT (v_c.not_announced OR v_c.tee_verified IS FALSE OR v_c.late_at IS NOT NULL)
      OR v_c.approved_at IS NOT NULL
      OR v_c.status NOT IN ('submitted','confirmed') THEN
@@ -766,24 +826,26 @@ BEGIN
       USING ERRCODE = 'P0001', HINT = 'not_needed';
   END IF;
 
-  -- L2: approving a late card that is still 'submitted' also confirms it (the
-  -- admin is its confirmation: no photo needed, e.g. for an app game). A late
-  -- card already confirmed by its photo is only approved.
+  -- L2/L7: approving a late card that is still 'submitted' also confirms it
+  -- (the admin is its confirmation: no photo needed, e.g. for an app game),
+  -- confirmation 'admin'. A late card already confirmed by its photo is only
+  -- approved.
   UPDATE public.league_cards
      SET approved_by = v_uid, approved_at = v_at, updated_at = now(),
-         status            = CASE WHEN v_c.late_at IS NOT NULL AND v_c.status = 'submitted'
-                                  THEN 'confirmed' ELSE status END,
-         confirmation      = CASE WHEN v_c.late_at IS NOT NULL AND v_c.status = 'submitted'
-                                  THEN 'official' ELSE confirmation END,
-         confirmed_by_user = CASE WHEN v_c.late_at IS NOT NULL AND v_c.status = 'submitted'
-                                  THEN v_uid ELSE confirmed_by_user END,
-         confirmed_by_name = CASE WHEN v_c.late_at IS NOT NULL AND v_c.status = 'submitted'
-                                  THEN public.league_user_name(v_uid) ELSE confirmed_by_name END,
-         confirmed_at      = CASE WHEN v_c.late_at IS NOT NULL AND v_c.status = 'submitted'
-                                  THEN v_at ELSE confirmed_at END
+         status            = CASE WHEN v_confirms THEN 'confirmed' ELSE status END,
+         confirmation      = CASE WHEN v_confirms THEN 'admin' ELSE confirmation END,
+         confirmed_by_user = CASE WHEN v_confirms THEN v_uid ELSE confirmed_by_user END,
+         confirmed_by_name = CASE WHEN v_confirms THEN public.league_user_name(v_uid) ELSE confirmed_by_name END,
+         confirmed_at      = CASE WHEN v_confirms THEN v_at ELSE confirmed_at END
    WHERE id = p_card
   RETURNING * INTO v_c;
 
+  -- L7: the confirmation the approval gave, before the approval (no
+  -- notification of its own: 'league_card_approved' below tells the members).
+  IF v_confirms THEN
+    PERFORM public.league_card_log(p_card, 'confirmed', v_uid, NULL, 'admin_approval', NULL,
+      jsonb_build_object('proof', false, 'late', true));
+  END IF;
   PERFORM public.league_card_log(p_card, 'approved', v_uid, NULL, NULL, NULL,
     jsonb_build_object('not_announced', v_c.not_announced, 'tee_verified', v_c.tee_verified,
                        'late', v_c.late_at IS NOT NULL));
@@ -793,6 +855,59 @@ BEGIN
   RETURN jsonb_build_object('id', p_card, 'approved_at', v_at);
 END;
 $$;
+
+-- Body of 20261020000000_league_medal_play.sql plus late cards: a late card
+-- waiting for approval doesn't count yet, so its confirmation (the photo) tells
+-- nobody; 'league_card_approved' tells the members once an admin approves it.
+CREATE OR REPLACE FUNCTION public.league_confirm_card(
+  p_card uuid, p_how text, p_by_user uuid, p_by_name text, p_proof text
+) RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_c public.league_cards%ROWTYPE;
+BEGIN
+  UPDATE public.league_cards
+     SET status = 'confirmed', confirmation = p_how,
+         confirmed_by_user = p_by_user, confirmed_by_name = p_by_name,
+         confirmed_at = now(), proof_path = COALESCE(p_proof, proof_path),
+         marker_user_id = NULL, marker_name = NULL,
+         marker_requested_at = NULL, marker_reminded_at = NULL,
+         updated_at = now()
+   WHERE id = p_card
+  RETURNING * INTO v_c;
+  -- Any QR still outstanding for this card is dead now.
+  UPDATE public.league_marker_tokens SET expires_at = LEAST(expires_at, now())
+   WHERE card_id = p_card AND used_at IS NULL;
+
+  PERFORM public.league_card_log(p_card, 'confirmed', p_by_user, COALESCE(p_by_name, ''),
+    CASE WHEN p_how = 'marker' THEN 'marker_request' ELSE p_how END, NULL,
+    jsonb_build_object('proof', p_proof IS NOT NULL,
+                       -- A QR marker signs with a typed name and no account.
+                       'marker_account', CASE WHEN p_how IN ('qr','marker','partner') THEN p_by_user IS NOT NULL END));
+
+  IF v_c.late_at IS NOT NULL AND v_c.approved_at IS NULL THEN
+    RETURN;
+  END IF;
+  PERFORM public.notify_league_members(v_c.league_id, v_c.user_id, 'league_card_confirmed', p_card,
+    jsonb_build_object(
+      'card_id',       p_card,
+      'course_name',   v_c.course ->> 'name',
+      'points',        v_c.points,
+      'format',        (SELECT format FROM public.leagues WHERE id = v_c.league_id),
+      'to_par',        v_c.to_par,
+      'net_differential', v_c.net_differential,
+      'gross',         v_c.gross,
+      'confirmation',  p_how,
+      'confirmed_by',  p_by_name,
+      'not_announced', v_c.not_announced,
+      'month',         v_c.month));
+END;
+$$;
+REVOKE EXECUTE ON FUNCTION public.league_confirm_card(uuid, text, uuid, text, text)
+  FROM PUBLIC, anon, authenticated;
 
 -- Body of 20261016000000_league_integrity.sql plus late cards: the owner adds
 -- the photo of a late card while its month is in the late window.

@@ -166,6 +166,9 @@ END $$;
 SELECT pg_temp.lc_as(u), public.join_league(pg_temp.lc_v('code'), 18) FROM unnest(ARRAY['g','n','m']) u;
 SELECT pg_temp.lc_as('a');
 SELECT public.set_league_role(pg_temp.lc_v('league')::uuid, pg_temp.lc_v('u:g')::uuid, 'admin');
+-- Everyone joined before the late months (L8: a later joiner gets no late card).
+SELECT pg_temp.lc_sql(format($q$UPDATE public.league_members SET joined_at = %L::date - interval '1 month'
+                                 WHERE league_id = %L$q$, pg_temp.lc_v('prev2'), pg_temp.lc_v('league')));
 
 SELECT pg_temp.lc_ok('L1: last month is in its late window, two months back and this month are not',
   pg_temp.lc_n(format($s$SELECT count(*) WHERE public.league_month_late_open(%L)
@@ -224,6 +227,9 @@ SELECT pg_temp.lc_ok('L4: the photo of a late card confirms it in the late windo
                          AND confirmation = 'photo'$s$, pg_temp.lc_v('cardM'))) = 1);
 SELECT pg_temp.lc_ok('L2: a confirmed late card is not on the board before an admin approves it',
   pg_temp.lc_board('m') = 0);
+SELECT pg_temp.lc_ok('A: the photo of a late card not yet approved tells nobody it is confirmed',
+  pg_temp.lc_notes('league_card_confirmed', pg_temp.lc_v('cardM')) = '',
+  pg_temp.lc_notes('league_card_confirmed', pg_temp.lc_v('cardM')));
 
 -- 2) L2: approve ----------------------------------------------------------------------------
 SELECT pg_temp.lc_as('a');
@@ -251,6 +257,17 @@ END $$;
 SELECT pg_temp.lc_ok('L5: both admins are told of the resubmitted late card',
   pg_temp.lc_notes('league_card_late', 'e1c00000-0000-4000-8000-000000000001') = 'u:a,u:g',
   pg_temp.lc_notes('league_card_late', 'e1c00000-0000-4000-8000-000000000001'));
+-- L5: correcting the late card keeps its first late_at and tells nobody again.
+SELECT pg_temp.lc_sql($q$UPDATE public.league_cards SET late_at = late_at - interval '1 hour'
+                          WHERE id = 'e1c00000-0000-4000-8000-000000000001'$q$);
+SELECT pg_temp.lc_sql($q$INSERT INTO lc_ctx SELECT 'late1', late_at::text FROM public.league_cards
+                          WHERE id = 'e1c00000-0000-4000-8000-000000000001'$q$);
+SELECT public.submit_league_card('e1c00000-0000-4000-8000-000000000001', pg_temp.lc_v('h5')::jsonb, 90, 0, 0, NULL);
+SELECT pg_temp.lc_ok('L5: a corrected late card keeps its first late_at, and the admins are not told twice',
+  pg_temp.lc_n(format($s$SELECT count(*) FROM public.league_cards WHERE id = 'e1c00000-0000-4000-8000-000000000001'
+                         AND late_at = %L::timestamptz$s$, pg_temp.lc_v('late1'))) = 1
+  AND pg_temp.lc_n($s$SELECT count(*) FROM public.notifications WHERE type = 'league_card_late'
+                        AND entity_id = 'e1c00000-0000-4000-8000-000000000001'$s$) = 2);
 SELECT pg_temp.lc_refuses('L4: partner confirmation stays closed for a late card',
   $s$SELECT public.confirm_league_card_by_partner('e1c00000-0000-4000-8000-000000000001')$s$, 'month_closed');
 SELECT pg_temp.lc_refuses('L4: announcing a card for last month is still refused',
@@ -302,9 +319,9 @@ SELECT pg_temp.lc_ok('L3b: the stored card is the round''s, with the round''s co
 SELECT pg_temp.lc_ok('L5: only the other admin is told when an admin posts a late card',
   pg_temp.lc_notes('league_card_late', pg_temp.lc_v('cardA')) = 'u:g',
   pg_temp.lc_notes('league_card_late', pg_temp.lc_v('cardA')));
-SELECT pg_temp.lc_refuses('L3b: the same round again is card_exists',
+SELECT pg_temp.lc_refuses('L3b: the same round again is round_is_card',
   format($s$SELECT public.add_late_app_league_card(%L, 't_lc_g', 'r0', 'pA')$s$, pg_temp.lc_v('league')),
-  'card_exists');
+  'round_is_card');
 SELECT pg_temp.lc_refuses('L2: an admin doesn''t approve their own late card while another admin exists',
   format('SELECT public.approve_league_card(%L)', pg_temp.lc_v('cardA')), 'own_card', '42501');
 SELECT pg_temp.lc_as('m');
@@ -320,13 +337,65 @@ DECLARE r jsonb := public.approve_league_card(pg_temp.lc_v('cardA')::uuid);
 BEGIN
   PERFORM pg_temp.lc_ok('L2: the other admin approves the late app card', r->>'approved_at' IS NOT NULL, r::text);
 END $$;
-SELECT pg_temp.lc_ok('L2: approving a submitted late card confirms it (official, by the approver)',
+SELECT pg_temp.lc_ok('L7: approving a submitted late card confirms it (admin, by the approver)',
   pg_temp.lc_n(format($s$SELECT count(*) FROM public.league_cards WHERE id = %L AND status = 'confirmed'
-                         AND confirmation = 'official' AND confirmed_by_user = %L
+                         AND confirmation = 'admin' AND confirmed_by_user = %L
                          AND confirmed_by_name = 'Gil Late' AND confirmed_at IS NOT NULL$s$,
                       pg_temp.lc_v('cardA'), pg_temp.lc_v('u:g'))) = 1);
+SELECT pg_temp.lc_ok('L7: the timeline logs confirmed (admin_approval) then approved',
+  pg_temp.lc_n(format($s$SELECT count(*) FROM (
+                           SELECT string_agg(kind || ':' || COALESCE(how, ''), ',' ORDER BY id) AS k
+                             FROM public.league_card_events WHERE card_id = %L AND kind IN ('confirmed','approved')) e
+                          WHERE e.k = 'confirmed:admin_approval,approved:'$s$, pg_temp.lc_v('cardA'))) = 1);
+SELECT pg_temp.lc_ok('L7: the approval of a submitted late card sends no confirmed notification',
+  pg_temp.lc_notes('league_card_confirmed', pg_temp.lc_v('cardA')) = ''
+  AND pg_temp.lc_notes('league_card_approved', pg_temp.lc_v('cardA')) <> '');
 SELECT pg_temp.lc_ok('L2: the approved late app card counts on the board with no photo',
   pg_temp.lc_board('a') = 1);
+
+-- 5b) L6: after its late window, a late card waiting for approval is still
+-- approved or rejected; any other card of that month stays closed.
+SELECT pg_temp.lc_sql(format($q$
+  INSERT INTO public.league_cards (id, league_id, user_id, month, source, status, course, tee_time, played_on,
+                                   announced_at, not_announced, league_handicap, holes, tee_verified, late_at)
+  VALUES ('e1c00000-0000-4000-8000-000000000003', %1$L, %2$L, %3$L, 'offapp', 'submitted', %4$L::jsonb,
+          %3$L::date + interval '10 hours', %3$L::date, NULL, true, 18, %6$L::jsonb, true, %3$L::date + interval '40 days'),
+         ('e1c00000-0000-4000-8000-000000000004', %1$L, %5$L, %3$L, 'offapp', 'submitted', %4$L::jsonb,
+          %3$L::date + interval '10 hours', %3$L::date, NULL, true, 18, %6$L::jsonb, true, %3$L::date + interval '40 days'),
+         ('e1c00000-0000-4000-8000-000000000005', %1$L, %7$L, %3$L, 'offapp', 'submitted', %4$L::jsonb,
+          %3$L::date + interval '10 hours', %3$L::date, NULL, true, 18, %6$L::jsonb, true, NULL)$q$,
+  pg_temp.lc_v('league'), pg_temp.lc_v('u:m'), pg_temp.lc_v('prev2'), pg_temp.lc_v('course'),
+  pg_temp.lc_v('u:n'), pg_temp.lc_v('h5'), pg_temp.lc_v('u:a')));
+SELECT public.approve_league_card('e1c00000-0000-4000-8000-000000000003');
+SELECT pg_temp.lc_ok('L6: a pending late card is approved after its late window',
+  pg_temp.lc_n($s$SELECT count(*) FROM public.league_cards WHERE id = 'e1c00000-0000-4000-8000-000000000003'
+                      AND approved_at IS NOT NULL AND status = 'confirmed' AND confirmation = 'admin'$s$) = 1);
+SELECT public.void_league_card('e1c00000-0000-4000-8000-000000000004', 'Too late');
+SELECT pg_temp.lc_ok('L6: a pending late card is rejected after its late window',
+  pg_temp.lc_n($s$SELECT count(*) FROM public.league_cards WHERE id = 'e1c00000-0000-4000-8000-000000000004'
+                      AND status = 'void' AND void_kind = 'admin'$s$) = 1);
+SELECT pg_temp.lc_refuses('L6: an approved late card of a closed month is not voided',
+  $s$SELECT public.void_league_card('e1c00000-0000-4000-8000-000000000003', 'x')$s$, 'month_closed');
+SELECT pg_temp.lc_refuses('L6: a card that is not late stays closed with its month',
+  $s$SELECT public.approve_league_card('e1c00000-0000-4000-8000-000000000005')$s$, 'month_closed');
+
+-- 5c) L8: a member who joined after the late month gets no late card.
+SELECT pg_temp.lc_sql(format($q$UPDATE public.league_members SET joined_at = now()
+                                 WHERE league_id = %L AND user_id IN (%L, %L)$q$,
+  pg_temp.lc_v('league'), pg_temp.lc_v('u:n'), pg_temp.lc_v('u:g')));
+SELECT pg_temp.lc_sql($q$UPDATE public.league_cards SET status = 'missed'
+                          WHERE id = 'e1c00000-0000-4000-8000-000000000002'$q$);
+SELECT pg_temp.lc_as('n');
+SELECT pg_temp.lc_refuses('L8: a late off-app card from a later joiner is refused',
+  format($s$SELECT public.add_unannounced_league_card(%L, %L::jsonb, NULL, %L::date + 4, %L::jsonb, 90, 0, 0)$s$,
+         pg_temp.lc_v('league'), pg_temp.lc_v('course'), pg_temp.lc_v('prev'), pg_temp.lc_v('h5')), 'joined_after_month');
+SELECT pg_temp.lc_refuses('L8: a late app card from a later joiner is refused',
+  format($s$SELECT public.add_late_app_league_card(%L, 't_lc_g', 'r0', 'pN')$s$, pg_temp.lc_v('league')),
+  'joined_after_month');
+SELECT pg_temp.lc_as('g');
+SELECT pg_temp.lc_refuses('L8: a missed card resubmitted late by a later joiner is refused',
+  format($s$SELECT public.submit_league_card('e1c00000-0000-4000-8000-000000000002', %L::jsonb, 90, 0, 0, NULL)$s$,
+         pg_temp.lc_v('h5')), 'joined_after_month');
 
 -- 6) Privileges -----------------------------------------------------------------------------
 RESET ROLE;
@@ -337,12 +406,13 @@ SELECT 'add_late_app_league_card: authenticated only',
        NULL;
 INSERT INTO lc_smoke (name, ok, detail)
 SELECT 'internal helpers: nobody executes them',
-       count(*) = 3 AND bool_and(NOT has_function_privilege('authenticated', p.oid, 'EXECUTE')
+       count(*) = 4 AND bool_and(NOT has_function_privilege('authenticated', p.oid, 'EXECUTE')
                                 AND NOT has_function_privilege('anon', p.oid, 'EXECUTE')),
        string_agg(p.proname, ',')
   FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
  WHERE n.nspname = 'public'
-   AND p.proname IN ('league_month_late_open','league_assert_month_open_or_late','notify_league_admins');
+   AND p.proname IN ('league_month_late_open','league_assert_month_open_or_late','league_assert_joined_by',
+                     'notify_league_admins');
 
 -- Verdict ------------------------------------------------------------------------------------------
 DO $$
