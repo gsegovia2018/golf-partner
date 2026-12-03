@@ -111,6 +111,47 @@ describe('LeagueAddScoreScreen', () => {
     expect(utils.getByLabelText('Previous month').props.accessibilityState.disabled).toBe(true);
   });
 
+  test('the late card keeps its own draft: the unannounced one never leaks in, nor out', async () => {
+    const { localDateText } = require('../../store/leagueOffApp');
+    // A stale late date left in the unannounced draft (the old shared key).
+    await saveDraft('L1', null, { strokes: { 1: 6 }, dateText: '2025-10-31' });
+    const late = render(wrap(<LeagueAddScoreScreen navigation={nav()} route={{ params: { leagueId: 'L1', month: MONTH } }} />));
+    await waitFor(async () => expect((await loadDraft('L1', `late:${MONTH}`))?.dateText).toBe('2025-10-31'));
+    expect((await loadDraft('L1', `late:${MONTH}`)).strokes).toEqual({});
+    late.unmount();
+
+    // The normal form drops a restored day outside this month.
+    const normal = render(wrap(<LeagueAddScoreScreen navigation={nav()} route={{ params: { leagueId: 'L1' } }} />));
+    await waitFor(async () => expect((await loadDraft('L1', null)).dateText).toBe(localDateText()));
+    expect((await loadDraft('L1', null)).strokes).toEqual({ 1: 6 });
+    normal.unmount();
+  });
+
+  test('a late draft day outside its month is dropped; one inside is restored', async () => {
+    await saveDraft('L1', `late:${MONTH}`, { strokes: {}, dateText: '2025-09-30' });
+    const a = render(wrap(<LeagueAddScoreScreen navigation={nav()} route={{ params: { leagueId: 'L1', month: MONTH } }} />));
+    await waitFor(async () => expect((await loadDraft('L1', `late:${MONTH}`)).dateText).toBe('2025-10-31'));
+    a.unmount();
+    await saveDraft('L1', `late:${MONTH}`, { strokes: {}, dateText: '2025-10-15' });
+    const b = render(wrap(<LeagueAddScoreScreen navigation={nav()} route={{ params: { leagueId: 'L1', month: MONTH } }} />));
+    await waitFor(() => b.getByText('Your October card, posted late: it counts once an admin approves it.'));
+    await waitFor(async () => expect((await loadDraft('L1', `late:${MONTH}`)).dateText).toBe('2025-10-15'));
+    b.unmount();
+  });
+
+  test('an announced card\'s draft day outside its month goes back to the card\'s day', async () => {
+    await saveDraft('L1', 'c1', { strokes: {}, dateText: '2025-11-02' });
+    const navigation = nav();
+    const utils = render(wrap(<LeagueAddScoreScreen navigation={navigation} route={cardRoute} />));
+    await waitFor(() => utils.getByLabelText('Strokes for You on hole 1'));
+    fillHoles(utils, 18);
+    await waitFor(() => expect(nextDisabled(utils)).toBe(false));
+    fireEvent.press(utils.getByText('Next: add proof'));
+    expect(navigation.navigate).toHaveBeenCalledWith('LeagueAddProof', expect.objectContaining({
+      cardId: 'c1', draftId: 'c1', playedOn: '2025-10-04',
+    }));
+  });
+
   test('restores the draft for the card and saves new entries', async () => {
     await saveDraft('L1', 'c1', { strokes: { 1: 6, 2: 4 }, dateText: '2025-10-04' });
     const utils = render(wrap(<LeagueAddScoreScreen navigation={nav()} route={cardRoute} />));

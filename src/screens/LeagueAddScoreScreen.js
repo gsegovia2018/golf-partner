@@ -23,6 +23,13 @@ import {
 
 const ME = 'me';
 const minIso = (a, b) => (a < b ? a : b);
+const inRange = (iso, min, max) => !!iso && iso >= min && iso <= max;
+
+// The days a card's date may take: its month, up to today.
+function dateBounds(monthKey) {
+  const min = `${monthKey}-01`;
+  return { min, max: minIso(localDateText(), lastDayOfMonth(min)) };
+}
 
 function findCard(data, cardId) {
   if (!data || !cardId) return null;
@@ -38,7 +45,8 @@ function findCard(data, cardId) {
 // card announced earlier; without, the member adds a card nobody announced in
 // the app and picks the course here. The draft lives in AsyncStorage per card.
 // `month` ('YYYY-MM', no cardId) is a late card for that closed month
-// (20261203000000): the date picker stays inside it.
+// (20261203000000): the date picker stays inside it, and its draft is that
+// month's own (never the unannounced card's, so a late date can't leak in).
 export default function LeagueAddScoreScreen({ navigation, route }) {
   const { theme } = useTheme();
   const { user } = useAuth();
@@ -47,6 +55,7 @@ export default function LeagueAddScoreScreen({ navigation, route }) {
   const leagueId = route?.params?.leagueId;
   const cardId = route?.params?.cardId ?? null;
   const lateMonth = cardId ? null : route?.params?.month ?? null;
+  const draftId = cardId ?? (lateMonth ? `late:${lateMonth}` : null);
   const { data, loading, error } = useLeague(navigation, leagueId);
 
   const [strokes, setStrokes] = useState({});
@@ -61,32 +70,46 @@ export default function LeagueAddScoreScreen({ navigation, route }) {
   const member = data?.members.find((m) => m.userId === user?.id) ?? null;
   const leagueHandicap = card?.leagueHandicap ?? member?.leagueHandicap ?? 0;
 
-  // Restore the draft once.
+  // A card counts for the month it was played: the card's month, the late
+  // card's, or this one. An announced card's bounds wait for the card.
+  const boundsKnown = !cardId || !!card;
+  const { min: dateMin, max: dateMax } = dateBounds(
+    (card?.month ? String(card.month) : lateMonth ?? localDateText()).slice(0, 7));
+
+  // Restore the draft once. A day outside the form's month is dropped (an
+  // announced card's is checked once the card is known, below).
   useEffect(() => {
     let alive = true;
-    loadDraft(leagueId, cardId).then((d) => {
+    loadDraft(leagueId, draftId).then((d) => {
       if (!alive) return;
       if (d?.strokes) setStrokes(d.strokes);
       if (!cardId && d?.pick) setPick(d.pick);
-      // A draft's day from another month (a late card vs this month's) is dropped.
-      if (d?.dateText && (!lateMonth || d.dateText.startsWith(lateMonth))) { setDateText(d.dateText); dateSeeded.current = true; }
+      const bounds = cardId ? null : dateBounds(lateMonth ?? localDateText().slice(0, 7));
+      if (d?.dateText && (!bounds || inRange(d.dateText, bounds.min, bounds.max))) {
+        setDateText(d.dateText);
+        dateSeeded.current = true;
+      }
       setDraftReady(true);
     });
     return () => { alive = false; };
-  }, [leagueId, cardId, lateMonth]);
+  }, [leagueId, cardId, draftId, lateMonth]);
 
-  // An announced card brings its own day, unless the draft already has one.
+  // An announced card brings its own day, unless the draft already has one
+  // inside the bounds; a day outside them goes back to the card's (or the
+  // last day allowed).
   useEffect(() => {
-    if (draftReady && card?.playedOn && !dateSeeded.current) {
-      dateSeeded.current = true;
-      setDateText(String(card.playedOn).slice(0, 10));
-    }
-  }, [draftReady, card?.playedOn]);
+    if (!draftReady || !boundsKnown) return;
+    const fits = inRange(dateText, dateMin, dateMax);
+    const own = card?.playedOn ? String(card.playedOn).slice(0, 10) : null;
+    if (fits && (dateSeeded.current || !own)) return;
+    dateSeeded.current = true;
+    setDateText(inRange(own, dateMin, dateMax) ? own : dateMax);
+  }, [draftReady, boundsKnown, card?.playedOn, dateText, dateMin, dateMax]);
 
   useEffect(() => {
     if (!draftReady) return;
-    saveDraft(leagueId, cardId, { strokes, pick: cardId ? null : pick, dateText });
-  }, [draftReady, leagueId, cardId, strokes, pick, dateText]);
+    saveDraft(leagueId, draftId, { strokes, pick: cardId ? null : pick, dateText });
+  }, [draftReady, leagueId, cardId, draftId, strokes, pick, dateText]);
 
   const snapshot = useMemo(() => {
     if (cardId) return card?.course ?? null;
@@ -97,17 +120,15 @@ export default function LeagueAddScoreScreen({ navigation, route }) {
   const playingHandicap = course
     ? scoreCard({ holes: strokes, course, leagueHandicap, tee: course.tee }).playingHandicap
     : 0;
-  // A card counts for the month it was played: the card's month, the late
-  // card's, or this one.
-  const playMonthStart = `${(card?.month ? String(card.month) : lateMonth ?? localDateText()).slice(0, 7)}-01`;
   const playedOn = parseIsoDate(dateText);
-  const ready = !!course && !courseProblem(course) && scoresComplete(strokes) && !!playedOn;
+  const ready = !!course && !courseProblem(course) && scoresComplete(strokes) && !!playedOn
+    && boundsKnown && inRange(playedOn, dateMin, dateMax);
 
   function next() {
     setProblem(null);
     if (!playedOn) { setProblem(t('league.addScore.pickDate')); return; }
     navigation.navigate('LeagueAddProof', {
-      leagueId, cardId, snapshot, playedOn, strokes, leagueHandicap, format: data?.league?.format,
+      leagueId, cardId, draftId, snapshot, playedOn, strokes, leagueHandicap, format: data?.league?.format,
     });
   }
 
@@ -149,8 +170,8 @@ export default function LeagueAddScoreScreen({ navigation, route }) {
           label={t('league.addScore.datePlayed')}
           value={dateText}
           onChange={setDateText}
-          min={playMonthStart}
-          max={minIso(localDateText(), lastDayOfMonth(playMonthStart))}
+          min={dateMin}
+          max={dateMax}
         />
 
         {course && (

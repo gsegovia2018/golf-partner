@@ -40,7 +40,7 @@ export default function LeagueAddProofScreen({ navigation, route }) {
   const t = useT();
   const s = makeOffAppStyles(theme);
   const {
-    leagueId, cardId = null, snapshot = null, playedOn = null, strokes = null,
+    leagueId, cardId = null, draftId = cardId, snapshot = null, playedOn = null, strokes = null,
     leagueHandicap = 0, resume = false, source = 'offapp', kind = 'photo', format: formatParam = null,
   } = route?.params ?? {};
   const fromCard = resume || source === 'app';
@@ -100,7 +100,7 @@ export default function LeagueAddProofScreen({ navigation, route }) {
         markerName: markerName.trim() || null,
         progress: progress.current,
       });
-      await clearDraft(leagueId, cardId);
+      await clearDraft(leagueId, draftId);
       if (mountedRef.current) navigation.navigate('LeagueBoard', { leagueId });
     } catch (e) {
       if (mountedRef.current) setError(leagueErrorText(e) || t('league.addProof.submitError'));
