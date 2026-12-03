@@ -35,7 +35,7 @@ import SetNewPasswordScreen from './src/screens/SetNewPasswordScreen';
 import JoinTournamentLinkScreen from './src/screens/JoinTournamentLinkScreen';
 import JoinLeagueLinkScreen from './src/screens/JoinLeagueLinkScreen';
 import { leagueCodeFromPath, leagueCodeFromUrl } from './src/lib/leagueInviteLink';
-import { useLeagueJoinHeld, useLeagueLoginCode, clearLeagueLogin } from './src/lib/leagueJoinHandoff';
+import { useLeagueLoginCode, clearLeagueLogin } from './src/lib/leagueJoinHandoff';
 import { parseOAuthError } from './src/lib/oauth';
 import SharedBoardScreen from './src/screens/SharedBoardScreen';
 import MarkerCardScreen from './src/screens/MarkerCardScreen';
@@ -305,10 +305,6 @@ function AppNavigator() {
     }
     return undefined;
   });
-  // The league invite screen's "I'm new" path holds this while it signs in a
-  // guest, attaches the email and joins, so the new session does not unmount
-  // it mid-flow (see leagueJoinHandoff).
-  const leagueJoinHeld = useLeagueJoinHeld();
   // A guest on «Cuenta» who chose «Iniciar sesión»: that league's invite
   // screen opens on its log-in tab once signed out (leagueJoinHandoff).
   const leagueLoginCode = useLeagueLoginCode();
@@ -447,11 +443,11 @@ function AppNavigator() {
   }, [session, onboarding, pushTick]);
 
   // A new player who came from a shared swing ("Create account") lands on the Swing tab once
-  // signed in and past onboarding; one who came from a league invite lands on that league (with
-  // the spot picked), and Google linked on «Cuenta» returns where it started. The target survives
-  // the web's Google redirect (afterAuth). Not while the invite screen holds the gate mid-join.
+  // signed in and past onboarding; one who made the account on a league invite lands on that
+  // league's join screen (JoinLeague, where the spot is picked), and Google linked on «Cuenta»
+  // returns where it started. The target survives the web's Google redirect (afterAuth).
   useEffect(() => {
-    if (!session || onboarding !== false || leagueJoinHeld) return undefined;
+    if (!session || onboarding !== false) return undefined;
     clearLeagueLogin();
     let stop = false;
     takeAfterAuth().then((target) => {
@@ -468,7 +464,7 @@ function AppNavigator() {
       go(30);
     });
     return () => { stop = true; };
-  }, [session, onboarding, leagueJoinHeld]);
+  }, [session, onboarding]);
 
   if (loading || isJoinLink === null || boardToken === undefined || markerToken === undefined
     || leagueCode === undefined || leagueBoardToken === undefined || swingToken === undefined) {
@@ -481,11 +477,6 @@ function AppNavigator() {
   // cold start. See AuthContext's PASSWORD_RECOVERY / deep-link handling.
   if (passwordRecovery) return <SetNewPasswordScreen />;
 
-  // Mid-join on the league invite screen: keep it mounted although a guest
-  // session now exists. Same element as the signed-out branch below, so React
-  // keeps its state across the session change.
-  if (leagueJoinHeld && leagueCode) return <JoinLeagueLinkScreen code={leagueCode} />;
-
   if (!session) {
     if (leagueLoginCode) return <JoinLeagueLinkScreen code={leagueLoginCode} initialTab="account" />;
     // A logged-out scanner of a /join-tournament/<code> or /join/<token> link
@@ -494,8 +485,9 @@ function AppNavigator() {
     // the linking config routes the same URL to JoinTournament / JoinOfficial.
     // Checked before the board so a freshly-arrived invite always wins over a
     // board link the device happened to open earlier.
-    // A league invite gets its own screen (hero + "I'm new" | "I have an
-    // account"): a league member needs a name and an email, not a bare guest.
+    // A league invite gets its own screen (hero + «Crea tu cuenta» | log in):
+    // a league member needs an account, not a bare guest. The spot is picked
+    // once signed in (JoinLeagueScreen).
     if (isJoinLink && leagueCode) return <JoinLeagueLinkScreen code={leagueCode} />;
     if (isJoinLink) return <JoinTournamentLinkScreen />;
     // The public board is readable with no account at all — no auth UI here.

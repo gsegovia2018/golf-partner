@@ -377,20 +377,14 @@ describe('App gating: invite links', () => {
     expect(r.getByTestId('screen-JoinLeagueLinkScreen').props.children).toBe('MULL-7Q4');
   });
 
-  test('a held league join keeps the invite screen mounted after the guest session appears', async () => {
-    const handoff = require('../src/lib/leagueJoinHandoff');
-    handoff.holdLeagueJoin();
-    try {
-      Linking.getInitialURL.mockResolvedValue('golf://league/MULL-7Q4');
-      Object.assign(mockAuth, {
-        session: { user: { id: 'g1', is_anonymous: true } }, loading: false, passwordRecovery: false,
-      });
-      const { getByTestId } = render(React.createElement(App));
-      await waitFor(() => expect(getByTestId('screen-JoinLeagueLinkScreen')).toBeTruthy());
-      expect(mockRegisteredScreens).not.toContain('Main');
-    } finally {
-      act(() => handoff.releaseLeagueJoin());
-    }
+  test('a session on a league invite swaps the invite screen for the navigator (no hold)', async () => {
+    Linking.getInitialURL.mockResolvedValue('golf://league/MULL-7Q4');
+    Object.assign(mockAuth, {
+      session: { user: { id: 'g1', is_anonymous: true } }, loading: false, passwordRecovery: false,
+    });
+    const { queryByTestId } = render(React.createElement(App));
+    await waitFor(() => expect(mockRegisteredScreens).toContain('Main'));
+    expect(queryByTestId('screen-JoinLeagueLinkScreen')).toBeNull();
   });
 
   test('once a session exists /league/<code> resolves to the JoinLeague route', async () => {
