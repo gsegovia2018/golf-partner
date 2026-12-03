@@ -15,7 +15,11 @@
 //   (new)                    -> announced | playing   announce_league_card(_for, 20261026000000)
 //   (new)                    -> submitted             add_unannounced_league_card (20261020000000)
 //   announced|playing        -> playing (stamps first_shot_at, post_by)  league_cards_first_shot_from_scorer
-//   announced|playing|missed -> submitted             submit_league_card (20261020000000)
+//   announced|playing|missed -> submitted             submit_league_card (20261020000000); in the
+//                                                     late window a missed card goes in late (lateAt)
+//   (new)                    -> submitted (late)      add_late_app_league_card, add_unannounced_league_card
+//                                                     for the previous month (20261203000000)
+//   submitted (late)         -> confirmed + approved_at   approve_league_card (the admin confirms it)
 //   submitted                -> submitted             submit_league_card: a resubmission, one after a
 //                                                     return (returned_resubmits), within 24 h of it
 //   submitted                -> submitted + returned_at   confirm_marker_card(p_ok false): a return
@@ -62,11 +66,17 @@ export function isMissed(card, now = new Date()) {
   return new Date(now).getTime() >= new Date(card.postBy).getTime();
 }
 
-// An unannounced card, or one whose tee was entered by hand (not found in the
-// course library, teeVerified false), scores nothing until an admin approves it.
+// An unannounced card, one whose tee was entered by hand (not found in the
+// course library, teeVerified false), or a late card (lateAt: posted after its
+// month closed, 20261203000000) scores nothing until an admin approves it.
 export function needsApproval(card) {
-  return (!!card?.notAnnounced || card?.teeVerified === false) && !card.approvedAt
+  return (!!card?.notAnnounced || card?.teeVerified === false || !!card?.lateAt) && !card.approvedAt
     && isPosted(card);
+}
+
+// Posted after its month closed (20261203000000_league_late_cards).
+export function isLate(card) {
+  return !!card?.lateAt;
 }
 
 // Counts toward the standings: confirmed and not waiting on an admin.

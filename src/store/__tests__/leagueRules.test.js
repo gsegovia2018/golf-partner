@@ -2,7 +2,7 @@ import {
   cardMonth, madridMonthManual, canAnnounce, isNotAnnounced, scoreCard, clampHandicap,
   POST_WINDOW_HOURS, REMINDER_LEAD_HOURS, postByFor, isMissed, needsApproval, deadlineInfo,
   takesMonth, earliestOffAppTeeTime, defaultOffAppTeeTime, offAppTeeProblem, postOpensLater, canReschedule, postOpensAt, canWithdraw, autoWithdrawAt, resubmitBy,
-  monthClosesAt, isMonthClosed,
+  monthClosesAt, isMonthClosed, lateMonthKey, lateWindowOpen, lateWindowLastDay,
 } from '../leagueRules';
 
 describe('cardMonth (Europe/Madrid)', () => {
@@ -444,5 +444,37 @@ describe('integrity rules (20261016000000)', () => {
     expect(isMonthClosed('2026-09', new Date('2026-10-03T21:59:59Z'))).toBe(false);
     expect(isMonthClosed('2026-09', new Date('2026-10-03T22:00:00Z'))).toBe(true);
     expect(isMonthClosed('2026-10', NOW)).toBe(false);
+  });
+});
+
+describe('late window (20261203000000, league_month_late_open)', () => {
+  // Madrid winter time (UTC+1): November closes at 2026-12-03T23:00:00Z.
+  const DEC_3_2359 = new Date('2026-12-03T22:59:00Z');
+  const DEC_4_0000 = new Date('2026-12-03T23:00:00Z');
+  const DEC_31_2359 = new Date('2026-12-31T22:59:00Z');
+  const JAN_1_0000 = new Date('2026-12-31T23:00:00Z');
+
+  test('the previous month takes late cards from day 4 to the end of the month', () => {
+    expect(lateMonthKey(DEC_3_2359)).toBeNull();
+    expect(lateMonthKey(DEC_4_0000)).toBe('2026-11');
+    expect(lateMonthKey(DEC_31_2359)).toBe('2026-11');
+    // New month: grace days for December, November is two months back.
+    expect(lateMonthKey(JAN_1_0000)).toBeNull();
+    expect(lateMonthKey(new Date('2027-01-04T00:00:00Z'))).toBe('2026-12');
+  });
+
+  test('lateWindowOpen only for that month, in either key form', () => {
+    expect(lateWindowOpen('2026-11', DEC_4_0000)).toBe(true);
+    expect(lateWindowOpen('2026-11-01', DEC_4_0000)).toBe(true);
+    expect(lateWindowOpen('2026-10', DEC_4_0000)).toBe(false);
+    expect(lateWindowOpen('2026-12', DEC_4_0000)).toBe(false);
+    expect(lateWindowOpen('2026-11', DEC_3_2359)).toBe(false);
+    expect(lateWindowOpen(null, DEC_4_0000)).toBe(false);
+  });
+
+  test('lateWindowLastDay is the last day of the current month, null outside the window', () => {
+    expect(lateWindowLastDay(DEC_4_0000)).toBe('2026-12-31');
+    expect(lateWindowLastDay(new Date('2027-02-10T12:00:00Z'))).toBe('2027-02-28');
+    expect(lateWindowLastDay(DEC_3_2359)).toBeNull();
   });
 });

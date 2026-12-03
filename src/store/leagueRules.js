@@ -227,6 +227,37 @@ export function isMonthClosed(monthKey, now = new Date()) {
   return !!at && ms(now) >= at.getTime();
 }
 
+// Late cards (L1, 20261203000000_league_late_cards.sql): once a month has
+// closed, its cards can still come in until the end of the next month (the
+// "late window"), and count once an admin approves them. Two months back
+// stays closed. Mirrors league_month_late_open.
+
+// The month taking late cards at `now` ('YYYY-MM'): the month before the
+// current Madrid month once it has closed (day 4), else null (days 1-3, the
+// grace days, when that month is still open).
+export function lateMonthKey(now = new Date()) {
+  const cur = cardMonth(now);
+  if (!cur) return null;
+  const [y, m] = cur.split('-').map(Number);
+  const prev = `${m === 1 ? y - 1 : y}-${String(m === 1 ? 12 : m - 1).padStart(2, '0')}`;
+  return isMonthClosed(prev, now) ? prev : null;
+}
+
+// Is `monthKey` ('YYYY-MM' or 'YYYY-MM-01') closed but still taking late cards?
+export function lateWindowOpen(monthKey, now = new Date()) {
+  const k = String(monthKey ?? '').slice(0, 7);
+  return !!k && lateMonthKey(now) === k;
+}
+
+// The last day a late card can come in ('YYYY-MM-DD', Madrid): the end of
+// the current month. null outside the late window.
+export function lateWindowLastDay(now = new Date()) {
+  if (!lateMonthKey(now)) return null;
+  const d = madridDay(now);
+  const last = new Date(Date.UTC(d.year, d.month, 0)).getUTCDate();
+  return `${d.year}-${String(d.month).padStart(2, '0')}-${String(last).padStart(2, '0')}`;
+}
+
 export function clampHandicap(value, cap = 30) {
   const n = parseFloat(value);
   if (!Number.isFinite(n)) return 0;

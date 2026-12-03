@@ -69,6 +69,7 @@ export default {
   'league.grace.toApprove': 'Needs your approval · {count}',
   'league.grace.notAnnounced': 'Not announced in the app',
   'league.grace.handTee': 'Tee entered by hand',
+  'league.grace.late': 'Posted late',
   'league.grace.review': 'Review',
   'league.grace.reviewA11y': "Review {name}'s card",
   'league.grace.reviewHint': 'Review opens the card with Approve and Void.',

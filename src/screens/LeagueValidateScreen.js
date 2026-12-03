@@ -285,6 +285,9 @@ export default function LeagueValidateScreen({ navigation, route }) {
         });
         setServerCard((c) => ({ ...(c ?? {}), ...scored }));
         setReturnNote(null);
+        // A late card (its month closed): no partner check or marker, an
+        // admin approves it (phase 'late').
+        if (scored.lateAt) return;
         const r = await confirmLeagueCardByPartner(cardId);
         setResult(r);
         if (!r.confirmed && picked && !RESUBMIT_REASONS.includes(r.reason)) await ask(picked.userId, picked.name);
@@ -318,6 +321,7 @@ export default function LeagueValidateScreen({ navigation, route }) {
 
   const phase = leagueValidatePhase({
     loading, hasCard: !!card, result, pending, alreadySubmitted,
+    late: !!serverCard?.lateAt && isPosted(serverCard),
   });
 
   if (phase === VALIDATE_PHASE.LOADING || phase === VALIDATE_PHASE.LOAD_FAILED) {
@@ -342,6 +346,7 @@ export default function LeagueValidateScreen({ navigation, route }) {
     round, roundNumber, player, strokes, playingHandicap, missing, rated, netDifferential,
   } = card;
   const confirmed = phase === VALIDATE_PHASE.CONFIRMED;
+  const late = phase === VALIDATE_PHASE.LATE;
   const waiting = phase === VALIDATE_PHASE.WAITING;
   const resubmit = phase === VALIDATE_PHASE.RESUBMIT;
   // Not confirmed and nobody waited on: a marker to pick, or Check again.
@@ -365,8 +370,9 @@ export default function LeagueValidateScreen({ navigation, route }) {
   const gameHandicapDiffers = !card.estimate && format !== 'medal_gross' && Number.isFinite(gamePlaying) && leaguePlaying != null
     && gamePlaying !== leaguePlaying;
   // Not announced in time, or a tee entered by hand: it counts once an admin
-  // approves it (needsApproval), not on confirmation.
-  const awaitingAdmin = !!serverCard && (!!serverCard.notAnnounced || serverCard.teeVerified === false)
+  // approves it (needsApproval; a late card too), not on confirmation.
+  const awaitingAdmin = !!serverCard
+    && (!!serverCard.notAnnounced || serverCard.teeVerified === false || !!serverCard.lateAt)
     && !serverCard.approvedAt;
   // The server refuses to submit an unrated tee (P0001); say so up front.
   const unrated = !rated && !alreadySubmitted && !result;
@@ -458,6 +464,16 @@ export default function LeagueValidateScreen({ navigation, route }) {
                 {t('league.validate.confirmedTitle', { partner: result.partnerName || t('league.validate.yourPartner'), settled: result.settled ?? 18 })}
               </Text>
               <Text style={s.statusSub}>{t(awaitingAdmin ? 'league.validate.confirmedAwaitingAdmin' : 'league.validate.confirmedSub')}</Text>
+            </View>
+          </View>
+        )}
+
+        {late && (
+          <View style={s.statusCard}>
+            <Feather name="clock" size={18} color={theme.text.secondary} style={{ marginRight: 12 }} />
+            <View style={{ flex: 1 }}>
+              <Text style={s.statusTitle}>{t('league.late.sentTitle', { month })}</Text>
+              <Text style={s.statusSub}>{t('league.late.countsWhenApproved')}</Text>
             </View>
           </View>
         )}
@@ -614,9 +630,9 @@ export default function LeagueValidateScreen({ navigation, route }) {
       </ScrollView>
 
       <View style={s.footer}>
-        {confirmed || waiting || phase === VALIDATE_PHASE.NOT_CONFIRMED ? (
+        {confirmed || waiting || late || phase === VALIDATE_PHASE.NOT_CONFIRMED ? (
           <TouchableOpacity style={s.primaryBtn} onPress={goBoard} activeOpacity={0.8}>
-            <Text style={s.primaryText}>{confirmed ? t('common.done') : t('league.validate.backToLeague')}</Text>
+            <Text style={s.primaryText}>{confirmed || late ? t('common.done') : t('league.validate.backToLeague')}</Text>
           </TouchableOpacity>
         ) : phase === VALIDATE_PHASE.CHECK ? (
 

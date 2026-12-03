@@ -108,6 +108,15 @@ const ENTRIES = [
   ['card_conflict', /^Both accounts have a card for (\w+) (\d{4})\. Void one of them first\.$/, 'cardConflict',
     (m) => ({ monthKey: monthKeyOf(m[1])?.replace('2000', m[2]) ?? null, year: m[2] })],
   ['has_spot', /^That player already holds (.+) in this league\.$/, 'hasSpot', (m) => ({ spot: m[1] })],
+  // Late cards (20261203000000).
+  ['month_open', /^(\w+) is still open: a league card is announced before the round starts\.$/, 'monthOpenLate',
+    (m) => ({ monthKey: monthKeyOf(m[1]) })],
+  ['no_round_date', /^This round has no date, so it can't be a league card\.$/, 'noRoundDate'],
+  ['no_course', /^This round has no course, so it can't be a league card\.$/, 'noCourse'],
+  ['card_exists', /^This round is already a league card\.$/, 'roundIsCard'],
+  ['incomplete_card', /^Every hole of a league card needs a score: this round has (\d+) of 18\.$/, 'incompleteRound',
+    (m) => ({ count: Number(m[1]) })],
+  [null, /^Round not found\.$/, 'roundNotFound'],
   // Raised without a hint.
   [null, /^A handicap is required\.$/, 'handicapRequired'],
   [null, /^A join request is new or reclaim\.$/, 'joinKindInvalid'],

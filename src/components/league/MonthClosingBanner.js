@@ -112,7 +112,7 @@ export default function MonthClosingBanner({
             <Text style={s.rowName} numberOfLines={1}>{nameOf(e.userId)}</Text>
             <Text style={s.rowSub} numberOfLines={2}>
               {[cardValueText(e.card, format, t),
-                t(approvalReason(e.card) === 'handTee' ? 'league.grace.handTee' : 'league.grace.notAnnounced')]
+                t(`league.grace.${approvalReason(e.card)}`)]
                 .filter(Boolean).join(' · ')}
             </Text>
           </View>

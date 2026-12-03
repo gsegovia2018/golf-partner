@@ -1,6 +1,6 @@
 import {
   CARD_STATUS, LIVE_STATUSES, isLive, isVoid, isPosted, isMissed, needsApproval,
-  countsTowardStandings, effectiveStatus,
+  countsTowardStandings, effectiveStatus, isLate,
 } from '../leagueCardPhase';
 import * as rules from '../leagueRules';
 
@@ -60,6 +60,18 @@ describe('leagueCardPhase', () => {
     expect(needsApproval({ status: 'playing', notAnnounced: true })).toBe(false);
     expect(countsTowardStandings({ status: 'confirmed', notAnnounced: true })).toBe(false);
     expect(countsTowardStandings({ status: 'confirmed' })).toBe(true);
+  });
+
+  it('a late card needs an approval until an admin gives it', () => {
+    expect(needsApproval({ status: 'submitted', lateAt: PAST })).toBe(true);
+    expect(needsApproval({ status: 'confirmed', lateAt: PAST })).toBe(true);
+    expect(needsApproval({ status: 'confirmed', lateAt: PAST, approvedAt: PAST })).toBe(false);
+    expect(needsApproval({ status: 'void', lateAt: PAST })).toBe(false);
+    expect(countsTowardStandings({ status: 'confirmed', lateAt: PAST })).toBe(false);
+    expect(countsTowardStandings({ status: 'confirmed', lateAt: PAST, approvedAt: PAST })).toBe(true);
+    expect(isLate({ lateAt: PAST })).toBe(true);
+    expect(isLate({ lateAt: null })).toBe(false);
+    expect(isLate(null)).toBe(false);
   });
 
   it('effectiveStatus derives missed from the clock before the sweep', () => {

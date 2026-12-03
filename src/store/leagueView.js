@@ -177,7 +177,7 @@ export function cardStatus(card, now = new Date()) {
   if (isMissed(card, now)) return { msg: V('status.notPosted'), tone: 'muted', flag: null, missed: true };
   let flag = card.notAnnounced ? V('flag.notAnnounced') : null;
   if (needsApproval(card)) {
-    flag = card.teeVerified === false ? V('flag.handTee') : V('flag.awaitingApproval');
+    flag = card.lateAt ? V('flag.late') : card.teeVerified === false ? V('flag.handTee') : V('flag.awaitingApproval');
   }
   const offApp = card.source === 'offapp';
   const points = card.points != null ? formatPoints(card.points) : null;

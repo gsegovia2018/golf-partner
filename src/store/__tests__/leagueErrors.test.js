@@ -130,6 +130,21 @@ describe('leagueErrorDescriptor', () => {
     expect(leagueErrorText(new LeagueError(update, { hint: 'update_required' }))).toBe('Update the app to join this league.');
   });
 
+  test('late card refusals (20261203000000) read their parameters', async () => {
+    const open = 'December is still open: a league card is announced before the round starts.';
+    expect(leagueErrorDescriptor(open, 'month_open'))
+      .toEqual({ key: 'league.error.monthOpenLate', params: { monthKey: '2000-12' } });
+    expect(leagueErrorDescriptor('Every hole of a league card needs a score: this round has 16 of 18.', 'incomplete_card'))
+      .toEqual({ key: 'league.error.incompleteRound', params: { count: 16 } });
+    expect(leagueErrorDescriptor('This round is already a league card.', 'card_exists'))
+      .toEqual({ key: 'league.error.roundIsCard', params: {} });
+    await setLanguagePref('es');
+    expect(leagueErrorText(new LeagueError(open, { hint: 'month_open' })))
+      .toBe('El mes de diciembre sigue abierto: una tarjeta de liga se anuncia antes de empezar la vuelta.');
+    expect(leagueErrorText(new LeagueError("This round has no course, so it can't be a league card.", { hint: 'no_course' })))
+      .toBe('Esta vuelta no tiene campo, así que no puede ser una tarjeta de liga.');
+  });
+
   test('a reworded server sentence still translates by its hint when the hint has one sentence', async () => {
     await setLanguagePref('es');
     expect(leagueErrorText(new LeagueError('Too soon, try tomorrow.', { hint: 'remind_too_soon' })))

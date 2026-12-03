@@ -226,6 +226,9 @@ export function rowToCard(r) {
     postBy: r.post_by ?? null,
     approvedBy: r.approved_by ?? null,
     approvedAt: r.approved_at ?? null,
+    // Posted after its month closed (a late card, 20261203000000): it counts
+    // once an admin approves it. null on every other card and older servers.
+    lateAt: r.late_at ?? null,
     leagueHandicap: num(r.league_handicap),
     playingHandicap: r.playing_handicap ?? null,
     holes: r.holes ?? null,
@@ -958,6 +961,8 @@ export async function submitLeagueCard({
     netDifferential: num(d.net_differential),
     playingHandicap: d.playing_handicap ?? null,
     teeVerified: d.tee_verified ?? null,
+    // Set when the card went in late (its month closed): an admin approves it.
+    lateAt: d.late_at ?? null,
   };
 }
 
@@ -980,6 +985,35 @@ export async function addUnannouncedLeagueCard({
   });
   return {
     id: d.id, month: d.month, status: d.status, notAnnounced: !!d.not_announced, toPar: d.to_par ?? null,
+    lateAt: d.late_at ?? null,
+  };
+}
+
+// A finished round of a game I played in the app, never a league card,
+// becomes my late card for the previous month (20261203000000, L3b): only in
+// that month's late window ('month_open' for a round of this month,
+// 'month_closed' for older ones). The server takes my settled scores and the
+// round's course, scores it off my league handicap and tells the admins; it
+// counts once one approves it. Other hints: 'card_exists', 'no_round_date',
+// 'no_course', 'incomplete_card', 'unrated_tee', 'unknown_tee',
+// 'outside_season', 'scramble_round', 'official_round', 'not_your_player'.
+// Returns { id, month, status, lateAt, points, toPar }.
+export async function addLateAppLeagueCard({
+  leagueId, tournamentId, roundId, playerId,
+}) {
+  const d = await rpc('add_late_app_league_card', {
+    p_league: leagueId,
+    p_tournament_id: tournamentId,
+    p_round_id: roundId,
+    p_player_id: playerId,
+  });
+  return {
+    id: d.id,
+    month: d.month,
+    status: d.status,
+    lateAt: d.late_at ?? null,
+    points: d.points ?? null,
+    toPar: d.to_par ?? null,
   };
 }
 

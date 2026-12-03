@@ -4,7 +4,7 @@ import {
   updateLeagueRules, leaveLeague, openHandicapVote, castHandicapBallot, announceLeagueCard,
   notifyLeagueTeeOff, submitLeagueCard, addUnannouncedLeagueCard, confirmLeagueCardByPartner,
   attachLeagueProof, createMarkerToken, voidLeagueCard, recordLeagueFinal, getMyLeagues, getMyCardsForMonth,
-  getLeagueCard, setLeagueRole, archiveLeague, deleteLeague, getLeague, getLeagueCached, setLeagueCache, uploadLeagueProof, rowToCard,
+  getLeagueCard, setLeagueRole, archiveLeague, deleteLeague, getLeague, getLeagueCached, setLeagueCache, uploadLeagueProof, rowToCard, addLateAppLeagueCard,
   rowToLeague,
   rescheduleLeagueCard, reopenLeagueCard, approveLeagueCard,
   getLeagueMarkerCandidates, requestLeagueMarker, remindLeagueMarker, cancelLeagueMarkerRequest,
@@ -467,6 +467,7 @@ describe('RPC params', () => {
     expect(res).toEqual({
       id: 'C1', status: 'submitted', notAnnounced: true, firstShotAt: '2026-10-04T09:00:00Z',
       points: null, toPar: null, gross: null, netDifferential: null, playingHandicap: null, teeVerified: null,
+      lateAt: null,
     });
     expect(lastRpc()).toEqual(['submit_league_card', {
       p_card: 'C1', p_holes: { 1: 5 }, p_gross: 5, p_points: 1, p_playing_handicap: 20,
@@ -489,10 +490,27 @@ describe('RPC params', () => {
       leagueId: 'L1', course: { name: 'X' }, playedOn: '2026-10-03', holes: { 1: 4 },
       gross: 4, points: 2, playingHandicap: 18,
     });
-    expect(res).toEqual({ id: 'C2', month: '2026-10-01', status: 'submitted', notAnnounced: true, toPar: null });
+    expect(res).toEqual({
+      id: 'C2', month: '2026-10-01', status: 'submitted', notAnnounced: true, toPar: null, lateAt: null,
+    });
     expect(lastRpc()).toEqual(['add_unannounced_league_card', {
       p_league: 'L1', p_course: { name: 'X' }, p_tee_time: null, p_played_on: '2026-10-03',
       p_holes: { 1: 4 }, p_gross: 4, p_points: 2, p_playing_handicap: 18,
+    }]);
+  });
+
+  test('addLateAppLeagueCard', async () => {
+    ok({
+      id: 'C3', month: '2026-11-01', status: 'submitted', late_at: '2026-12-04T10:00:00Z', points: 34, to_par: null,
+    });
+    const res = await addLateAppLeagueCard({
+      leagueId: 'L1', tournamentId: 't1', roundId: 'r1', playerId: 'p1',
+    });
+    expect(res).toEqual({
+      id: 'C3', month: '2026-11-01', status: 'submitted', lateAt: '2026-12-04T10:00:00Z', points: 34, toPar: null,
+    });
+    expect(lastRpc()).toEqual(['add_late_app_league_card', {
+      p_league: 'L1', p_tournament_id: 't1', p_round_id: 'r1', p_player_id: 'p1',
     }]);
   });
 
@@ -766,6 +784,11 @@ describe('reads and cache', () => {
     expect(ops).toContainEqual(['eq', 'tournament_id', 't1']);
     expect(ops).toContainEqual(['eq', 'round_id', 'r1']);
     expect(await getMyLeagueCardsForRound(null, 'r1')).toEqual([]);
+  });
+
+  test('rowToCard maps late_at (null when absent)', () => {
+    expect(rowToCard({ id: 'c', status: 'submitted', late_at: '2026-12-04T10:00:00Z' }).lateAt).toBe('2026-12-04T10:00:00Z');
+    expect(rowToCard({ id: 'c', status: 'submitted' }).lateAt).toBeNull();
   });
 
   test('rowToCard maps void_kind and the R11/R7 counters, defaults when absent', () => {

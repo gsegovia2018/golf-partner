@@ -28,7 +28,7 @@ export function previousMonthKey(monthKey) {
 //   noScan                an app card nobody has asked a marker to confirm
 //   noProof               an off-app card without its photo
 //   check                 an off-app card with its photo, waiting for the check
-//   approval              waiting for an admin (not announced, or hand-entered tee)
+//   approval              waiting for an admin (not announced, hand-entered tee, or late)
 export function pendingState(card, now = new Date()) {
   if (!card || isVoid(card) || isMissed(card, now)) return null;
   if (isLive(card)) return card.status;
@@ -43,9 +43,13 @@ export function pendingState(card, now = new Date()) {
   return needsApproval(card) ? 'approval' : 'noScan';
 }
 
-// Why an admin has to approve: a hand-entered tee wins over "not announced"
-// (same order as leagueView.cardStatus).
-export const approvalReason = (card) => (card.teeVerified === false ? 'handTee' : 'notAnnounced');
+// Why an admin has to approve: a late card (posted after its month closed)
+// first, then a hand-entered tee, then "not announced" (same order as
+// leagueView.cardStatus).
+export function approvalReason(card) {
+  if (card.lateAt) return 'late';
+  return card.teeVerified === false ? 'handTee' : 'notAnnounced';
+}
 
 // Best ranking value first for the league's format (Stableford points most
 // first, medal to par fewest first); a card without one after.

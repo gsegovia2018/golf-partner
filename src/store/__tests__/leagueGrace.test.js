@@ -53,9 +53,15 @@ describe('pendingState', () => {
     expect(pendingState(app({ status: 'playing', postBy: '2026-10-05T10:00:00Z' }), now)).toBe('playing');
     expect(pendingState(app({ status: 'announced' }), now)).toBe('announced');
   });
-  test('approval reason: hand tee wins over not announced', () => {
+  test('approval reason: late, then hand tee, then not announced', () => {
+    expect(approvalReason({ notAnnounced: true, teeVerified: false, lateAt: 'x' })).toBe('late');
     expect(approvalReason({ notAnnounced: true, teeVerified: false })).toBe('handTee');
     expect(approvalReason({ notAnnounced: true })).toBe('notAnnounced');
+  });
+  test('a late card waits for an admin once its photo is in', () => {
+    expect(pendingState(app({ lateAt: 'x' }), now)).toBe('approval');
+    expect(pendingState(app({ source: 'offapp', lateAt: 'x' }), now)).toBe('noProof');
+    expect(pendingState(app({ status: 'confirmed', lateAt: 'x' }), now)).toBe('approval');
   });
 });
 

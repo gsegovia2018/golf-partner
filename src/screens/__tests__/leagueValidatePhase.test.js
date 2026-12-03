@@ -21,6 +21,11 @@ describe('leagueValidatePhase', () => {
     expect(phase({ pending: { userId: 'u' }, alreadySubmitted: true })).toBe(P.WAITING);
     expect(phase({ pending: { userId: 'u' }, result: { confirmed: false, reason: 'no_partner' } })).toBe(P.WAITING);
   });
+  test('a late card (its month closed): late, whatever else happened', () => {
+    expect(phase({ late: true })).toBe(P.LATE);
+    expect(phase({ late: true, alreadySubmitted: true, pending: { userId: 'u' } })).toBe(P.LATE);
+    expect(phase({ late: true, loading: true })).toBe(P.LOADING);
+  });
   test('refusals: not settled / changed → resubmit, others → notConfirmed', () => {
     expect(phase({ result: { confirmed: false, reason: 'not_settled' } })).toBe(P.RESUBMIT);
     expect(phase({ result: { confirmed: false, reason: 'snapshot_mismatch' } })).toBe(P.RESUBMIT);

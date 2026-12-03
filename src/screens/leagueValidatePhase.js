@@ -8,6 +8,8 @@
 //   waiting       a marker is asked (or the ask failed)          ──Ask someone else──▶ notConfirmed
 //   notConfirmed  not confirmed: pick a marker or a fallback     ──Ask──▶ waiting
 //   resubmit      not settled / changed since submit             ──Check again──▶ submit
+//   late          the server holds it as a late card (its month closed,
+//                 20261203000000): no partner or marker; an admin approves it (final)
 //
 // Derived, not stored: the inputs are the screen's loaded data and the
 // server's answers, so one call says which footer and status card show.
@@ -20,6 +22,7 @@ export const VALIDATE_PHASE = Object.freeze({
   WAITING: 'waiting',
   NOT_CONFIRMED: 'notConfirmed',
   RESUBMIT: 'resubmit',
+  LATE: 'late',
 });
 
 // A refusal that sends the player to Check again instead of asking a marker.
@@ -27,12 +30,15 @@ export const RESUBMIT_REASONS = ['not_settled', 'snapshot_mismatch'];
 
 /**
  * @param {{ loading: boolean, hasCard: boolean, result: { confirmed?: boolean, reason?: string } | null,
- *   pending: object | null, alreadySubmitted: boolean }} inputs
+ *   pending: object | null, alreadySubmitted: boolean, late?: boolean }} inputs
  * @returns {string} one of VALIDATE_PHASE
  */
-export function leagueValidatePhase({ loading, hasCard, result, pending, alreadySubmitted }) {
+export function leagueValidatePhase({
+  loading, hasCard, result, pending, alreadySubmitted, late = false,
+}) {
   if (loading) return VALIDATE_PHASE.LOADING;
   if (!hasCard) return VALIDATE_PHASE.LOAD_FAILED;
+  if (late) return VALIDATE_PHASE.LATE;
   if (result?.confirmed) return VALIDATE_PHASE.CONFIRMED;
   if (pending) return VALIDATE_PHASE.WAITING;
   if (result) {

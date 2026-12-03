@@ -69,6 +69,7 @@ export default {
   'league.grace.toApprove': 'Necesita tu aprobación · {count}',
   'league.grace.notAnnounced': 'No anunciada en la app',
   'league.grace.handTee': 'Barras introducidas a mano',
+  'league.grace.late': 'Presentada tarde',
   'league.grace.review': 'Revisar',
   'league.grace.reviewA11y': 'Revisar la tarjeta de {name}',
   'league.grace.reviewHint': 'Revisar abre la tarjeta con Aprobar y Anular.',
