@@ -19,6 +19,7 @@ import CardSteps from '../components/league/CardSteps';
 import InitialsAvatar from '../components/league/InitialsAvatar';
 import JoinRequestCard from '../components/league/JoinRequestCard';
 import GuestAccountNotice from '../components/league/GuestAccountNotice';
+import LateCardNotice from '../components/league/LateCardNotice';
 import { ghostSection, closeInfo } from '../components/league/graceText';
 import { useTheme } from '../theme/ThemeContext';
 import { semantic, onDeep } from '../theme/tokens';
@@ -33,6 +34,7 @@ import { LEAGUE_FINAL_ENABLED } from '../store/leagueFinal';
 import { seasonPhase } from '../store/leagueSetup';
 import { seasonTable, monthResults, isMedalFormat } from '../store/leagueStandings';
 import { graceMonth } from '../store/leagueGrace';
+import { lateCardState } from '../store/leagueLate';
 import {
   formatEuros, potCents, lastScoredMonth, monthBoard, rankNotes, placeLabel,
   leaguePointsText, monthStanding, formatScore, formatToPar, formatKey,
@@ -421,6 +423,10 @@ export default function LeagueBoardScreen({ navigation, route }) {
 
   const postOpens = postOpensLater(mine.card, now);
 
+  // Last month closed but still taking late cards (20261203000000): what I owe
+  // there, or my late card waiting for an admin.
+  const late = !archived && !requestCode && gate.canStartCard ? lateCardState(data, now, meId) : null;
+
   // The card's path through the month (Anunciar · Jugar · Enviar · Confirmar);
   // null once it left it (missed, voided) or outside the season.
   const step = seasonPhase(league, now) && mine.kind === 'none' ? null : yourCardStep(mine, { stillPlaying });
@@ -743,6 +749,16 @@ export default function LeagueBoardScreen({ navigation, route }) {
           />
         )}
         {!archived && !requestCode && renderYourCard()}
+        {!!late && (
+          <LateCardNotice
+            late={late}
+            leagueId={leagueId}
+            cards={data?.cards}
+            meId={meId}
+            navigation={navigation}
+            onPosted={reload}
+          />
+        )}
 
         <LeaderboardCard
           title={boardTitle}

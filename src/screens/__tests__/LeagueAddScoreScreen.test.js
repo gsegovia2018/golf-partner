@@ -102,6 +102,15 @@ describe('LeagueAddScoreScreen', () => {
     expect(utils.queryByLabelText('Strokes for You on hole 1')).toBeNull();
   });
 
+  test('a late card (month param): its note, and the date stays inside that month', async () => {
+    const utils = render(wrap(<LeagueAddScoreScreen navigation={nav()} route={{ params: { leagueId: 'L1', month: MONTH } }} />));
+    await waitFor(() => utils.getByText('Your October card, posted late: it counts once an admin approves it.'));
+    fireEvent.press(utils.getByLabelText('Date played'));
+    expect(utils.getByLabelText('Fri 31 Oct 2025').props.accessibilityState.disabled).toBe(false);
+    expect(utils.getByLabelText('Next month').props.accessibilityState.disabled).toBe(true);
+    expect(utils.getByLabelText('Previous month').props.accessibilityState.disabled).toBe(true);
+  });
+
   test('restores the draft for the card and saves new entries', async () => {
     await saveDraft('L1', 'c1', { strokes: { 1: 6, 2: 4 }, dateText: '2025-10-04' });
     const utils = render(wrap(<LeagueAddScoreScreen navigation={nav()} route={cardRoute} />));

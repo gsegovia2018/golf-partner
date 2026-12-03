@@ -129,4 +129,5 @@ export default {
   'league.late.chip': 'Posted late · {date}',
   'league.late.adminNote': "It doesn't count until you approve it.",
   'league.late.ownerNote': 'It counts once an admin approves it.',
+  'league.late.addNote': 'Your {month} card, posted late: it counts once an admin approves it.',
 };

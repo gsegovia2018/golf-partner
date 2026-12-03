@@ -105,6 +105,23 @@ describe('LeagueValidateScreen', () => {
     expect(navigation.replace).toHaveBeenCalledWith('LeagueBoard', { leagueId: 'L1' });
   });
 
+  test('a missed card posted in the late window: no partner check, it waits for an admin', async () => {
+    store.getLeagueCard.mockResolvedValue({ id: 'card-1', status: 'missed', monthKey: '2026-10', lateAt: null });
+    store.submitLeagueCard.mockResolvedValue({ id: 'card-1', status: 'submitted', lateAt: '2026-11-05T10:00:00Z' });
+    const navigation = makeNav();
+    const { findByText, getByText, queryByText } = render(wrap(
+      <LeagueValidateScreen navigation={navigation} route={route} />,
+    ));
+    fireEvent.press(await findByText('Submit'));
+    expect(await findByText('Your October card went in late')).toBeTruthy();
+    expect(getByText('It counts once an admin approves it.')).toBeTruthy();
+    expect(store.confirmLeagueCardByPartner).not.toHaveBeenCalled();
+    expect(store.requestLeagueMarker).not.toHaveBeenCalled();
+    expect(queryByText('MARKER NOT IN THE APP?')).toBeNull();
+    fireEvent.press(getByText('Done'));
+    expect(navigation.replace).toHaveBeenCalledWith('LeagueBoard', { leagueId: 'L1' });
+  });
+
   test('confirmed: a result card leads with the Stableford points and links to the card', async () => {
     store.confirmLeagueCardByPartner.mockResolvedValue({
       confirmed: true, settled: 18, partnerName: 'Javi', partnerUserId: 'user-2',

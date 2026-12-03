@@ -129,4 +129,5 @@ export default {
   'league.late.chip': 'Presentada tarde · {date}',
   'league.late.adminNote': 'No cuenta hasta que la apruebes.',
   'league.late.ownerNote': 'Cuenta cuando la apruebe un admin.',
+  'league.late.addNote': 'Tu tarjeta de {month}, presentada tarde: cuenta cuando la apruebe un admin.',
 };

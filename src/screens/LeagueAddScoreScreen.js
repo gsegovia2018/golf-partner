@@ -14,6 +14,7 @@ import { useLeague } from '../hooks/useLeague';
 import { scoreCard } from '../store/leagueRules';
 import { parseIsoDate } from '../store/leagueDraft';
 import { isMedalFormat } from '../store/leagueStandings';
+import { monthName } from '../store/leagueView';
 import { lastDayOfMonth } from '../lib/calendar';
 import {
   courseSnapshot, courseFromSnapshot, courseProblem, UNRATED_TEE_PROBLEM, scoresComplete, applyStrokeText,
@@ -36,6 +37,8 @@ function findCard(data, cardId) {
 // scorecard grid (Strokes mode, one editable row). With a `cardId` it is the
 // card announced earlier; without, the member adds a card nobody announced in
 // the app and picks the course here. The draft lives in AsyncStorage per card.
+// `month` ('YYYY-MM', no cardId) is a late card for that closed month
+// (20261203000000): the date picker stays inside it.
 export default function LeagueAddScoreScreen({ navigation, route }) {
   const { theme } = useTheme();
   const { user } = useAuth();
@@ -43,11 +46,13 @@ export default function LeagueAddScoreScreen({ navigation, route }) {
   const s = makeOffAppStyles(theme);
   const leagueId = route?.params?.leagueId;
   const cardId = route?.params?.cardId ?? null;
+  const lateMonth = cardId ? null : route?.params?.month ?? null;
   const { data, loading, error } = useLeague(navigation, leagueId);
 
   const [strokes, setStrokes] = useState({});
   const [pick, setPick] = useState({ course: null, tee: null });
-  const [dateText, setDateText] = useState(() => localDateText());
+  // A late card starts on the last day of its month.
+  const [dateText, setDateText] = useState(() => (lateMonth ? lastDayOfMonth(`${lateMonth}-01`) : localDateText()));
   const [problem, setProblem] = useState(null);
   const [draftReady, setDraftReady] = useState(false);
   const dateSeeded = useRef(false);
@@ -63,11 +68,12 @@ export default function LeagueAddScoreScreen({ navigation, route }) {
       if (!alive) return;
       if (d?.strokes) setStrokes(d.strokes);
       if (!cardId && d?.pick) setPick(d.pick);
-      if (d?.dateText) { setDateText(d.dateText); dateSeeded.current = true; }
+      // A draft's day from another month (a late card vs this month's) is dropped.
+      if (d?.dateText && (!lateMonth || d.dateText.startsWith(lateMonth))) { setDateText(d.dateText); dateSeeded.current = true; }
       setDraftReady(true);
     });
     return () => { alive = false; };
-  }, [leagueId, cardId]);
+  }, [leagueId, cardId, lateMonth]);
 
   // An announced card brings its own day, unless the draft already has one.
   useEffect(() => {
@@ -91,8 +97,9 @@ export default function LeagueAddScoreScreen({ navigation, route }) {
   const playingHandicap = course
     ? scoreCard({ holes: strokes, course, leagueHandicap, tee: course.tee }).playingHandicap
     : 0;
-  // A card counts for the month it was played: the card's month, or this one.
-  const playMonthStart = `${(card?.month ? String(card.month) : localDateText()).slice(0, 7)}-01`;
+  // A card counts for the month it was played: the card's month, the late
+  // card's, or this one.
+  const playMonthStart = `${(card?.month ? String(card.month) : lateMonth ?? localDateText()).slice(0, 7)}-01`;
   const playedOn = parseIsoDate(dateText);
   const ready = !!course && !courseProblem(course) && scoresComplete(strokes) && !!playedOn;
 
@@ -123,7 +130,8 @@ export default function LeagueAddScoreScreen({ navigation, route }) {
 
   const noteText = cardId
     ? t('league.addScore.noteAnnounced', { time: timeLabel(card.announcedAt) })
-    : t('league.addScore.noteUnannounced');
+    : lateMonth ? t('league.late.addNote', { month: monthName(lateMonth) })
+      : t('league.addScore.noteUnannounced');
 
   return (
     <ScreenContainer style={s.container} edges={['top', 'bottom']}>
