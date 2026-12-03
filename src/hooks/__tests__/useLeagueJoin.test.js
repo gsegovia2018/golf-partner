@@ -17,19 +17,19 @@ describe('leagueJoinFailure', () => {
   });
 });
 
-test('prepare, then join; joined keeps the guard', async () => {
+test('onStart, then join; joined keeps the guard', async () => {
   const order = [];
   joinLeague.mockImplementationOnce(async () => { order.push('join'); return { leagueId: 'L1' }; });
   const { result } = renderHook(() => useLeagueJoin('CODE'));
   let res;
   await act(async () => {
     res = await result.current.join({
-      prepare: async () => { order.push('prepare'); },
+      onStart: () => { order.push('start'); },
       handicap: 12,
       extra: ['Ana'],
     });
   });
-  expect(order).toEqual(['prepare', 'join']);
+  expect(order).toEqual(['start', 'join']);
   expect(joinLeague).toHaveBeenCalledWith('CODE', 12, 'Ana');
   expect(res).toEqual({ status: 'joined', leagueId: 'L1' });
   expect(result.current.isJoining()).toBe(true);
@@ -62,13 +62,10 @@ test('a second join while one runs is ignored', async () => {
   expect(joinLeague).toHaveBeenCalledTimes(1);
 });
 
-test('a stop from prepare and failures release the guard', async () => {
+test('a failure releases the guard', async () => {
   joinLeague.mockRejectedValueOnce(new Error('Someone already joined as Ana.'));
   const { result } = renderHook(() => useLeagueJoin('CODE'));
   let res;
-  await act(async () => { res = await result.current.join({ prepare: async () => ({ stop: 'emailTaken' }), handicap: 1 }); });
-  expect(res).toEqual({ status: 'emailTaken' });
-  expect(joinLeague).not.toHaveBeenCalled();
   await act(async () => { res = await result.current.join({ handicap: 1 }); });
   expect(res).toMatchObject({ status: 'failed', text: 'Someone already joined as Ana.' });
   expect(result.current.isJoining()).toBe(false);

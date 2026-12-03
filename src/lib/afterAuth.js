@@ -2,7 +2,7 @@
 // "Create account" on a shared swing sends the new player to the Swing tab. Stored, because a
 // Google sign-in on the web leaves the page and comes back, and an email sign-up signs in later.
 // A league join stores a screen ({ screen, params }): the invite link's new account lands on
-// the league again after onboarding, with the spot it picked; Google linked on «Cuenta» (web)
+// the league's join screen after onboarding, to pick its spot; Google linked on «Cuenta» (web)
 // comes back to the screen it came from (`linkFrom: 'account'`).
 import AsyncStorage from '@react-native-async-storage/async-storage';
 

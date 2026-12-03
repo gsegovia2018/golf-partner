@@ -16,7 +16,6 @@ jest.mock('../../context/AuthContext', () => ({ useAuth: () => mockAuth }));
 
 const store = require('../../store/leagueStore');
 const { loadProfile } = require('../../store/profileStore');
-const handoff = require('../../lib/leagueJoinHandoff');
 
 const SUMMARY = {
   id: 'L1', name: 'El Club del Mulligan', handicapCap: 30, entryFeeCents: 3000, archived: false,
@@ -230,12 +229,5 @@ describe('JoinLeagueScreen', () => {
       await waitFor(() => again.getByText('Send request'));
       expect(navigation.replace).not.toHaveBeenCalled();
     });
-  });
-
-  test('right after joining from the invite screen it goes straight to the board', async () => {
-    store.getLeagueByCode.mockResolvedValue({ ...SUMMARY, isMember: true });
-    handoff.markJustJoined('mull-7q4');
-    render(wrap(<JoinLeagueScreen navigation={navigation} route={route} />));
-    await waitFor(() => expect(navigation.replace).toHaveBeenCalledWith('LeagueBoard', { leagueId: 'L1' }));
   });
 });

@@ -15,7 +15,6 @@ import { defaultMemberHandicap, parseMemberHandicap } from '../store/leagueDraft
 import { formatEuros, currentMonthKey } from '../store/leagueView';
 import { isMedalFormat } from '../store/leagueStandings';
 import { useAuth } from '../context/AuthContext';
-import { consumeJustJoined } from '../lib/leagueJoinHandoff';
 import useLeagueJoin from '../hooks/useLeagueJoin';
 import InitialsAvatar from '../components/league/InitialsAvatar';
 import StatusChip from '../components/league/StatusChip';
@@ -39,7 +38,7 @@ export default function JoinLeagueScreen({ navigation, route }) {
   const t = useT();
   const code = route?.params?.code ?? '';
   const pickAgain = !!route?.params?.pick;
-  // A spot picked on the invite link before a Google sign-in: chosen again here.
+  // A spot carried in the route (`spot`): chosen at once when the league loads.
   const carriedSpot = route?.params?.spot ?? null;
   const carriedRef = useRef(false);
   const accountSaved = route?.params?.accountSaved ?? null;
@@ -75,11 +74,6 @@ export default function JoinLeagueScreen({ navigation, route }) {
         ]);
         if (cancelled) return;
         if (!summary) { setState('notfound'); return; }
-        // Just joined from the signed-out invite screen: straight to the board.
-        if (summary.isMember && consumeJustJoined(code)) {
-          navigation.replace('LeagueBoard', { leagueId: summary.id });
-          return;
-        }
         // A request waits or was turned down: the league's request board.
         const asked = joinScreenState({ isMember: summary.isMember, request: summary.myRequest });
         if (!pickAgain && (asked === 'pending' || asked === 'rejected')) {

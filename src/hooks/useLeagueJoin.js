@@ -2,21 +2,15 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { joinLeague } from '../store/leagueStore';
 import { leagueErrorText } from '../lib/leagueErrorText';
 
-// Joining a league from an invite: the signed-out link screen
-// (JoinLeagueLinkScreen) and the signed-in one (JoinLeagueScreen).
+// Joining a league from an invite, signed in (JoinLeagueScreen; the
+// signed-out link screen only makes the account).
 //
 //   idle ──join──▶ joining ──▶ joined      (the guard stays held: the screen leaves)
 //                          ──▶ requested   (an admin decides: a join request was
 //                                           opened instead, back to idle)
-//                          ──▶ <stop>      (`prepare` stopped it, e.g. the link
-//                                           screen's 'emailTaken': back to idle)
 //                          ──▶ failed      (back to idle, retry allowed)
 //   joining ──join──▶ { status: 'busy' }   (ignored: a double tap, or a tap
 //                                           before the busy re-render)
-//
-// One join runs: `prepare` (the link screen's sign-up), then join_league.
-// `prepare` may resolve { stop: 'status' } to end the join there with that
-// status and without calling join_league.
 
 // What a failed join says, in the viewer's language. (A spot someone else
 // holds no longer fails: since 20261126000001 it opens a reclaim request.)
@@ -34,7 +28,7 @@ export default function useLeagueJoin(code) {
   const [busy, setBusy] = useState(false);
 
   const join = useCallback(async ({
-    onStart, prepare, handicap, extra = [],
+    onStart, handicap, extra = [],
   }) => {
     if (joiningRef.current) return { status: 'busy' };
     joiningRef.current = true;
@@ -42,11 +36,6 @@ export default function useLeagueJoin(code) {
     let outcome;
     try {
       onStart?.();
-      const prepared = prepare ? await prepare() : null;
-      if (prepared?.stop) {
-        outcome = { status: prepared.stop };
-        return outcome;
-      }
       const res = await joinLeague(code, handicap, ...extra);
       outcome = res?.pending
         ? { status: 'requested', leagueId: res.leagueId ?? null, requestId: res.requestId ?? null, kind: res.kind ?? null }

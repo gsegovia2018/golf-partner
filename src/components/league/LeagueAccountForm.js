@@ -25,6 +25,7 @@ export function accountFormErrors({ name, email, password, withName = true }) {
 // The account step of a league (D-2 on the invite link, D-6 «Cuenta»): name
 // (optional), email, password with the eye, any extra fields (`children`,
 // e.g. the handicap), the primary button, "or" and Continue with Google.
+// `googleFirst` puts Google above the fields (the invite link's «Crea tu cuenta»).
 // `emailTaken` puts "That email already has an account" under the email,
 // with a Log in link when `onLogIn` is given.
 export default function LeagueAccountForm({
@@ -32,7 +33,7 @@ export default function LeagueAccountForm({
   email, onChangeEmail, emailError, emailTaken = false, onLogIn,
   password, onChangePassword, passwordError,
   children, errorText, submitLabel, onSubmit, busy = false, disabled = false,
-  onGoogle, googleBusy = false,
+  onGoogle, googleBusy = false, googleFirst = false,
 }) {
   const { theme } = useTheme();
   const tt = useT();
@@ -40,8 +41,40 @@ export default function LeagueAccountForm({
   const [showPassword, setShowPassword] = useState(false);
   const locked = busy || disabled;
 
+  const orDivider = (
+    <View style={s.divider}>
+      <View style={s.dividerLine} />
+      <Text style={s.dividerText}>{tt('auth.or')}</Text>
+      <View style={s.dividerLine} />
+    </View>
+  );
+  const googleButton = !!onGoogle && (
+    <TouchableOpacity
+      style={[s.googleBtn, (googleBusy || busy) && { opacity: 0.6 }]}
+      onPress={onGoogle}
+      disabled={googleBusy || busy}
+      activeOpacity={0.85}
+      accessibilityRole="button"
+    >
+      {googleBusy
+        ? <ActivityIndicator color="#1f1f1f" />
+        : (
+          <>
+            <Text style={s.googleG}>G</Text>
+            <Text style={s.googleText}>{tt('auth.continueGoogle')}</Text>
+          </>
+        )}
+    </TouchableOpacity>
+  );
+
   return (
     <>
+      {!!onGoogle && googleFirst && (
+        <>
+          {googleButton}
+          {orDivider}
+        </>
+      )}
       {withName && (
         <LabeledField
           label={tt('league.join.guestNameLabel')}
@@ -128,29 +161,10 @@ export default function LeagueAccountForm({
         <Text style={s.primaryText} numberOfLines={1}>{submitLabel}</Text>
       </TouchableOpacity>
 
-      {!!onGoogle && (
+      {!!onGoogle && !googleFirst && (
         <>
-          <View style={s.divider}>
-            <View style={s.dividerLine} />
-            <Text style={s.dividerText}>{tt('auth.or')}</Text>
-            <View style={s.dividerLine} />
-          </View>
-          <TouchableOpacity
-            style={[s.googleBtn, (googleBusy || busy) && { opacity: 0.6 }]}
-            onPress={onGoogle}
-            disabled={googleBusy || busy}
-            activeOpacity={0.85}
-            accessibilityRole="button"
-          >
-            {googleBusy
-              ? <ActivityIndicator color="#1f1f1f" />
-              : (
-                <>
-                  <Text style={s.googleG}>G</Text>
-                  <Text style={s.googleText}>{tt('auth.continueGoogle')}</Text>
-                </>
-              )}
-          </TouchableOpacity>
+          {orDivider}
+          {googleButton}
         </>
       )}
     </>
