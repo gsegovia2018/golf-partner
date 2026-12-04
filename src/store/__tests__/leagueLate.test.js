@@ -34,6 +34,14 @@ describe('lateCardState', () => {
     expect(lateCardState(snap([], { league: { ...league, seasonStart: '2026-12-01' } }), NOW, 'me')).toBeNull();
   });
 
+  test('a member who joined after the month ended (Madrid) gets no late notice', () => {
+    const joined = (at) => snap([], { members: [{ ...members[0], joinedAt: at }, members[1]] });
+    // 30 Nov 23:30 UTC is already 1 December in Madrid.
+    expect(lateCardState(joined('2026-11-30T23:30:00Z'), NOW, 'me')).toBeNull();
+    expect(lateCardState(joined('2026-12-02T10:00:00Z'), NOW, 'me')).toBeNull();
+    expect(lateCardState(joined('2026-11-30T22:30:00Z'), NOW, 'me').kind).toBe(LATE_KIND.OWED);
+  });
+
   test('another member, this month or two months back do not count as mine for last month', () => {
     const cards = [card({ userId: 'pab' }), card({ monthKey: '2026-12', month: '2026-12-01' }), card({ monthKey: '2026-10', month: '2026-10-01' })];
     expect(lateCardState(snap(cards), NOW, 'me').kind).toBe(LATE_KIND.OWED);
@@ -88,9 +96,10 @@ describe('lateOptions', () => {
 describe('lateAppRounds', () => {
   const holes = Array.from({ length: 18 }, (_, i) => ({ number: i + 1, par: 4, strokeIndex: i + 1 }));
   const full = Object.fromEntries(holes.map((h) => [h.number, 5]));
+  const tee = { label: 'Amarillas', slope: 130, rating: 71.4 };
   const round = (o) => ({
     id: 'r1', holes, courseName: 'Golf Olivar', startedAt: '2026-11-20T09:00:00Z', finishedAt: '2026-11-20T13:30:00Z',
-    scores: { p1: full, p2: full }, ...o,
+    scores: { p1: full, p2: full }, playerTees: { p1: tee, p2: tee, q1: tee }, ...o,
   });
   const game = (o, r = {}) => ({
     id: 't1', name: 'Sábado', kind: 'game', players: [{ id: 'p1', user_id: 'me' }, { id: 'p2', user_id: 'pab' }], rounds: [round(r)], ...o,
@@ -123,6 +132,15 @@ describe('lateAppRounds', () => {
     // A withdrawn card freed the round.
     const freed = [{ ...cards[0], voidKind: 'withdrawn' }];
     expect(lateAppRounds([game()], { ...opts, cards: freed })).toHaveLength(1);
+  });
+
+  test('left out: my tee unrated, or unnamed on a library course (as Setup requires)', () => {
+    expect(lateAppRounds([game({}, { playerTees: { p1: { label: 'Blancas', slope: null, rating: null } } })], opts)).toEqual([]);
+    const unnamed = { p1: { label: null, slope: 130, rating: 71.4 } };
+    expect(lateAppRounds([game({}, { courseId: 'lib-1', playerTees: unnamed })], opts)).toEqual([]);
+    // Off the library, a rated tee needs no name.
+    expect(lateAppRounds([game({}, { playerTees: unnamed })], opts)).toHaveLength(1);
+    expect(lateAppRounds([game({}, { courseId: 'lib-1' })], opts)).toHaveLength(1);
   });
 
   test('newest first, across games and tournament rounds', () => {

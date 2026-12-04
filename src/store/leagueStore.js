@@ -276,7 +276,8 @@ export function rowToCard(r) {
 // 'missed' | 'withdrawn' | 'auto_withdrawn' | 'played_after_withdraw' |
 // 'voided'. actorName is set
 // even without an account (a QR marker); how: 'partner' | 'qr' | 'photo' |
-// 'official' | 'marker_request' (confirmed, returned, sent_to_marker).
+// 'official' | 'marker_request' (confirmed, returned, sent_to_marker) |
+// 'admin_approval' (confirmed: a late card confirmed by its approval).
 // data is kind-specific ({ from, to } for rescheduled, { points, gross,
 // tee_verified, ... } for submitted, { post_by } for reopened; backfill: true
 // on entries rebuilt from an older card's timestamps), as the server sends it.

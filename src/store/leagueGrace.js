@@ -3,7 +3,7 @@
 // cards of that month that are not final. Pure helpers, no I/O. Plan:
 // docs/superpowers/plans/2026-10-13-league-review-followups.md (R9-R12, R15b).
 import { isActiveAdmin, isOnBoard } from './leagueMembership';
-import { isLive, isVoid } from './leagueCardPhase';
+import { isLate, isLive, isVoid } from './leagueCardPhase';
 import {
   isMissed, needsApproval, isMonthClosed, monthClosesAt, resubmitBy,
 } from './leagueRules';
@@ -47,7 +47,7 @@ export function pendingState(card, now = new Date()) {
 // first, then a hand-entered tee, then "not announced" (same order as
 // leagueView.cardStatus).
 export function approvalReason(card) {
-  if (card.lateAt) return 'late';
+  if (isLate(card)) return 'late';
   return card.teeVerified === false ? 'handTee' : 'notAnnounced';
 }
 

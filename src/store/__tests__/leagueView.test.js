@@ -437,6 +437,15 @@ describe('pick your marker', () => {
     expect(tr(monthBoard(members, cards, '2026-10', [500]).confirmed[0].howMsg)).toBe('marker in the app');
   });
 
+  test('a late card confirmed by its approval reads "Approved by an admin"', () => {
+    const members = [{ userId: 'a', displayName: 'Ana' }];
+    const cards = { '2026-10': [{
+      id: 'c', userId: 'a', status: 'confirmed', source: 'app', confirmation: 'admin', netDifferential: -1, points: 30,
+      lateAt: '2026-11-05T10:00:00Z', approvedAt: '2026-11-06T10:00:00Z',
+    }] };
+    expect(tr(monthBoard(members, cards, '2026-10', [500]).confirmed[0].howMsg)).toBe('Approved by an admin');
+  });
+
   test('markerAskedLine: relative time and expiry date, no pronouns', () => {
     const now = new Date('2026-10-13T10:00:00');
     const asked = (...args) => markerAskedLine(...args).map(tr).join(' · ');
@@ -692,10 +701,18 @@ describe('card actions menu', () => {
     const old = { ...late, lateAt: null };
     expect(kinds(cardActions(old, admin, {}, NOV_4))).toEqual(['void', 'reopen', 'approve']);
     cardActions(old, admin, {}, NOV_4).forEach((i) => expect(i.enabled).toBe(false));
-    // Two months back, the late window is over too.
+    // After the late window: a late card still waiting stays approvable and
+    // rejectable all season (L6); an approved one is closed with its month.
     const DEC_10 = new Date('2026-12-10T10:00:00Z');
-    expect(kinds(cardActions(late, admin, {}, DEC_10))).toEqual(['void', 'reopen', 'approve']);
-    cardActions(late, admin, {}, DEC_10).forEach((i) => expect(i.enabled).toBe(false));
+    const after = cardActions(late, admin, {}, DEC_10);
+    expect(kinds(after)).toEqual(['reject', 'reopen', 'approve']);
+    expect(by(after, 'reject').enabled).toBe(true);
+    expect(by(after, 'approve').enabled).toBe(true);
+    const approved = { ...late, status: 'confirmed', approvedAt: '2026-11-05T09:00:00Z' };
+    expect(kinds(cardActions(approved, admin, {}, DEC_10))).toEqual(['void', 'reopen']);
+    cardActions(approved, admin, {}, DEC_10).forEach((i) => expect(i.enabled).toBe(false));
+    // An archived league closes it too.
+    expect(cardActions(late, admin, { archivedAt: '2026-12-01' }, DEC_10)).toEqual([]);
     // The owner of a late card gets no admin action; a plain member no menu.
     expect(cardActions(late, { isOwner: true, isAdmin: false }, {}, NOV_4)).toEqual([]);
   });

@@ -15,6 +15,7 @@ import BottomSheet from '../BottomSheet';
 import DateField from '../DateField';
 import { useT, tr } from '../../i18n';
 import { POST_WINDOW_HOURS, OFFAPP_NOTICE_HOURS, postByFor } from '../../store/leagueRules';
+import { isLate } from '../../store/leagueCardPhase';
 import { buildTeeTime, localDateText, localTimeText } from '../../store/leagueOffApp';
 import { VOID_REASONS, voidReasonText, autoWithdrawNote, cardValueText } from '../../store/leagueView';
 import { isMedalFormat } from '../../store/leagueStandings';
@@ -75,7 +76,7 @@ export default function CardActionSheet({
   } else if (kind === 'approve') {
     copy = {
       title: t('league.actions.approve.sheetTitle', { name: who }),
-      lead: card?.lateAt ? t('league.actions.approve.leadLate', { month: monthLabel }) : t('league.actions.approve.lead'),
+      lead: isLate(card) ? t('league.actions.approve.leadLate', { month: monthLabel }) : t('league.actions.approve.lead'),
       consequence: t('league.actions.approve.consequence', {
         name: who,
         score: scoreText,

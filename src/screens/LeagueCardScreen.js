@@ -1,5 +1,5 @@
 import { isActiveAdmin } from '../store/leagueMembership';
-import { isPosted, isVoid } from '../store/leagueCardPhase';
+import { isLate, isPosted, isVoid } from '../store/leagueCardPhase';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { View, Text, TouchableOpacity, ScrollView, ActivityIndicator, Image, StyleSheet } from 'react-native';
 import { Feather } from '@expo/vector-icons';
@@ -142,7 +142,7 @@ export default function LeagueCardScreen({ navigation, route }) {
   const diffKey = (base) => (medal ? `${base}Medal` : base);
   const handTee = card.teeVerified === false;
   // A late card (posted after its month closed): it waits for an admin.
-  const lateChip = card.lateAt ? t('league.late.chip', { date: formatDate(card.lateAt, 'day') }) : null;
+  const lateChip = isLate(card) ? t('league.late.chip', { date: formatDate(card.lateAt, 'day') }) : null;
   const approver = isAdmin && (!isOwner || !otherAdmin);
   const standing = scored && !awaiting && !missed
     ? monthStanding(data, month, card.userId, now) : null;
@@ -247,7 +247,7 @@ export default function LeagueCardScreen({ navigation, route }) {
                 {card.notAnnounced && <Text style={s.text}>{t('league.cardScreen.notAnnounced')}</Text>}
                 {awaiting && (
                   <Text style={s.text}>
-                    {!card.lateAt ? t('league.cardScreen.awaitingNote')
+                    {!isLate(card) ? t('league.cardScreen.awaitingNote')
                       : approver ? t('league.late.adminNote') : t('league.late.ownerNote')}
                   </Text>
                 )}

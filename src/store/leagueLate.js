@@ -5,8 +5,9 @@
 //
 // lateCardState(snapshot, now, meId) — what the home shows under my card:
 //   null       nothing: outside the window, archived league, not an active
-//              member, the month outside the season, or my card there already
-//              counts / is decided (approved, confirmed, an admin's void)
+//              member, joined after that month (the server refuses:
+//              'joined_after_month'), the month outside the season, or my card
+//              there already counts / is decided (approved, confirmed, an admin's void)
 //   'owed'     I have no card that counts for that month: none at all, or my
 //              card there was not posted in time ('missed', or live past its
 //              post_by). `resubmit` is that missed card (posted again through
@@ -16,9 +17,10 @@
 // Every state carries monthKey and `approver`: the one admin who would approve
 // it (not me), or null for "an admin" (several, or only me).
 import { isOnBoard, isActiveAdmin } from './leagueMembership';
-import { isPosted, isVoid, isMissed } from './leagueCardPhase';
+import { isLate, isPosted, isVoid, isMissed } from './leagueCardPhase';
 import { cardMonth, lateMonthKey, lateWindowLastDay, takesMonth } from './leagueRules';
 import { roundCanCount } from './leagueGameCards';
+import { isLeagueRated, leagueCourse } from './leagueSetup';
 import { isFinished, roundPhase } from './gamePhase';
 import { parseFinishedAt, roundEndedAt } from './finishStamp';
 
@@ -45,11 +47,13 @@ export function lateCardState(snapshot, now = new Date(), meId = null) {
   const members = snapshot.members ?? [];
   const me = members.find((m) => m.userId === meId);
   if (!me || !isOnBoard(me) || me.spot) return null;
+  // Joined after the month ended (Madrid): no late card for it (L8).
+  if (me.joinedAt && cardMonth(me.joinedAt) > monthKey) return null;
 
   const base = { monthKey, lastDay: lateWindowLastDay(now), approver: approverOf(members, meId) };
   const mine = (snapshot.cards ?? [])
     .filter((c) => c.userId === meId && monthOf(c) === monthKey && takesMonth(c));
-  const late = mine.find((c) => c.lateAt && !isVoid(c));
+  const late = mine.find((c) => isLate(c) && !isVoid(c));
   if (late) {
     if (late.approvedAt || !isPosted(late)) return null;
     return {
@@ -87,8 +91,10 @@ function roundInstant(tournament, round) {
 
 // My finished app rounds of `monthKey` that can become a late card: a game or
 // tournament round (never official, never a scramble, 18 holes) that ended,
-// where my player (user_id = me) has a score on every hole, and that is not
-// already a league card. Newest first:
+// where my player (user_id = me) has a score on every hole, my tee is rated
+// (isLeagueRated) and named when the course is a library course (what Setup
+// sends before announcing an app card), and that is not already a league
+// card. Newest first:
 //   [{ tournamentId, roundId, playerId, name (the game's), courseName, playedAt (ms) }]
 export function lateAppRounds(tournaments, { meId, monthKey, cards = [] } = {}) {
   if (!meId || !monthKey) return [];
@@ -103,6 +109,9 @@ export function lateAppRounds(tournaments, { meId, monthKey, cards = [] } = {}) 
       if (!roundCanCount(t, round) || !isFinished(roundPhase(t, round))) continue;
       const mine = round.scores?.[me.id] ?? {};
       if (!round.holes.every((h) => mine[h.number] != null && mine[h.number] !== '')) continue;
+      if (!isLeagueRated(round, me.id)) continue;
+      const snap = leagueCourse(round, me.id);
+      if (snap.course_id && !snap.tee) continue;
       const at = roundInstant(t, round);
       if (at == null || cardMonth(new Date(at)) !== monthKey) continue;
       if (taken.has(`${t.id}|${round.id}|${me.id}`)) continue;

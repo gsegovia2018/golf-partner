@@ -136,9 +136,15 @@ describe('leagueErrorDescriptor', () => {
       .toEqual({ key: 'league.error.monthOpenLate', params: { monthKey: '2000-12' } });
     expect(leagueErrorDescriptor('Every hole of a league card needs a score: this round has 16 of 18.', 'incomplete_card'))
       .toEqual({ key: 'league.error.incompleteRound', params: { count: 16 } });
-    expect(leagueErrorDescriptor('This round is already a league card.', 'card_exists'))
+    expect(leagueErrorDescriptor('This game is already a league card.', 'round_is_card'))
       .toEqual({ key: 'league.error.roundIsCard', params: {} });
+    expect(leagueErrorDescriptor('You joined the league after November.', 'joined_after_month'))
+      .toEqual({ key: 'league.error.joinedAfterMonth', params: { monthKey: '2000-11' } });
     await setLanguagePref('es');
+    expect(leagueErrorText(new LeagueError('This game is already a league card.', { hint: 'round_is_card' })))
+      .toBe('Esta partida ya es una tarjeta de la liga.');
+    expect(leagueErrorText(new LeagueError('You joined the league after November.', { hint: 'joined_after_month' })))
+      .toBe('Te uniste a la liga después de noviembre.');
     expect(leagueErrorText(new LeagueError(open, { hint: 'month_open' })))
       .toBe('El mes de diciembre sigue abierto: una tarjeta de liga se anuncia antes de empezar la vuelta.');
     expect(leagueErrorText(new LeagueError("This round has no course, so it can't be a league card.", { hint: 'no_course' })))

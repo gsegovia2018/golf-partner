@@ -1,11 +1,10 @@
 // League screens: presentational helpers (no I/O). Wording and number
 // formats live here so the Play tab, board and members screens agree.
 import { isOnBoard } from './leagueMembership';
-import { countsTowardStandings, isLive, isPosted, isVoid } from './leagueCardPhase';
+import { countsTowardStandings, isLate, isLive, isPosted, isVoid } from './leagueCardPhase';
 import {
   cardMonth, isMissed, needsApproval, deadlineInfo, takesMonth, canReschedule, canWithdraw, autoWithdrawAt,
   isMonthClosed, OFFAPP_NOTICE_HOURS, MAX_RESCHEDULES, POST_WINDOW_HOURS, madridDay, postOpensLater,
-  lateWindowOpen,
 } from './leagueRules';
 import { seasonPhase } from './leagueSetup';
 import {
@@ -178,7 +177,7 @@ export function cardStatus(card, now = new Date()) {
   if (isMissed(card, now)) return { msg: V('status.notPosted'), tone: 'muted', flag: null, missed: true };
   let flag = card.notAnnounced ? V('flag.notAnnounced') : null;
   if (needsApproval(card)) {
-    flag = card.lateAt ? V('flag.late') : card.teeVerified === false ? V('flag.handTee') : V('flag.awaitingApproval');
+    flag = isLate(card) ? V('flag.late') : card.teeVerified === false ? V('flag.handTee') : V('flag.awaitingApproval');
   }
   const offApp = card.source === 'offapp';
   const points = card.points != null ? formatPoints(card.points) : null;
@@ -222,7 +221,7 @@ export function viewableCards(members, cardsByMonth, month, format = 'stableford
     .filter((c) => c && isPosted(c) && c.holes);
 }
 
-const HOW_CONFIRMED = new Set(['partner', 'marker', 'qr', 'photo', 'official']);
+const HOW_CONFIRMED = new Set(['partner', 'marker', 'qr', 'photo', 'official', 'admin']);
 
 // Why a submitted card is not counting yet, as a descriptor.
 function waitingReasonMsg(card) {
@@ -468,9 +467,10 @@ export function cardActions(card, viewer, league, now = new Date(), { when = (d)
   const monthKey = String(card.monthKey ?? card.month ?? '').slice(0, 7);
   const closed = monthKey ? isMonthClosed(monthKey, now) : false;
   const closedMsg = { key: 'league.actions.monthClosed', params: { monthKey } };
-  // A late card in its month's late window (20261203000000, L4): an admin
-  // still approves it or rejects it (a void) though the month is closed.
-  const lateOpen = closed && !!card.lateAt && lateWindowOpen(monthKey, now);
+  // A late card still waiting for approval (20261203000000, L6): an admin
+  // approves it or rejects it (a void) though its month is closed, for the
+  // rest of the season (after its late window too).
+  const lateOpen = closed && isLate(card) && needsApproval(card);
   const items = [];
   const nowMs = new Date(now).getTime();
   const teeMs = card.teeTime ? new Date(card.teeTime).getTime() : NaN;

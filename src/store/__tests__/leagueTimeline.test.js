@@ -101,6 +101,14 @@ describe('describeCardEvent', () => {
     expect(d(ev('confirmed', { how: 'official', actorName: null })).how.key).toBe('league.timeline.how.official');
   });
 
+  test('a late card confirmed by its approval: the admin, with an ADMIN chip', () => {
+    const r = d(ev('confirmed', { how: 'admin_approval', actorName: 'Javier Ortega' }));
+    expect(r).toMatchObject({ icon: 'user-check', tone: 'good', how: { key: 'league.timeline.how.admin' } });
+    expect(r.title).toEqual({ key: 'league.timeline.confirmedAdmin', params: { name: 'Javier Ortega' } });
+    expect(d(ev('confirmed', { how: 'admin_approval', actorName: null, actorUserId: null })).title.key)
+      .toBe('league.timeline.confirmedAdminAnon');
+  });
+
   test('a backfilled confirmation with no how still reads', () => {
     const r = d(ev('confirmed', { how: null, actorName: null, actorUserId: null, data: { backfill: true } }));
     expect(r.title.key).toBe('league.timeline.confirmed');

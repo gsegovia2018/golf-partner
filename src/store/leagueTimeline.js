@@ -23,6 +23,8 @@ const CHIP = {
   photo: 'league.timeline.how.photo',
   official: 'league.timeline.how.official',
   marker_request: 'league.timeline.how.marker',
+  // A late card confirmed by its approval (20261203000000, L7).
+  admin_approval: 'league.timeline.how.admin',
 };
 
 // One event as a row: { id, icon (Feather), tone ('good' | 'warn' | 'bad' | null),
@@ -108,6 +110,7 @@ export function describeCardEvent(ev, opts = {}) {
         });
       }
       if (ev.how === 'official') return row('check', 'good', { key: 'league.timeline.confirmedOfficial' }, { how });
+      if (ev.how === 'admin_approval') return row('user-check', 'good', by('league.timeline.confirmedAdmin'), { how });
       if (ev.how === 'partner') {
         return row('check', 'good', {
           key: known ? 'league.timeline.confirmedPartner' : 'league.timeline.confirmedPartnerAnon', params: { name },
