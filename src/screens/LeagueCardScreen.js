@@ -244,7 +244,8 @@ export default function LeagueCardScreen({ navigation, route }) {
             {(handTee || card.notAnnounced || awaiting) && (
               <View style={s.card}>
                 {handTee && <Text style={s.text}>{t('league.card.teeByHandNote')}</Text>}
-                {card.notAnnounced && <Text style={s.text}>{t('league.cardScreen.notAnnounced')}</Text>}
+                {/* A late card is never announced: its chip already says so. */}
+                {card.notAnnounced && !isLate(card) && <Text style={s.text}>{t('league.cardScreen.notAnnounced')}</Text>}
                 {awaiting && (
                   <Text style={s.text}>
                     {!isLate(card) ? t('league.cardScreen.awaitingNote')
