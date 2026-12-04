@@ -60,6 +60,7 @@ const game = {
   rounds: [{
     id: 'r1', holes, courseName: 'Golf Olivar', startedAt: '2026-11-21T09:00:00Z',
     finishedAt: '2026-11-21T13:00:00Z', scores: { p1: full },
+    playerTees: { p1: { label: 'Amarillas', slope: 130, rating: 71.4 } },
   }],
 };
 
@@ -98,11 +99,11 @@ describe('LeagueBoardScreen late card notice', () => {
 
   test('a server refusal shows in the sheet', async () => {
     store.getLeague.mockResolvedValue(snapshot());
-    store.addLateAppLeagueCard.mockRejectedValue(Object.assign(new Error('This round is already a league card.'), { hint: 'card_exists' }));
+    store.addLateAppLeagueCard.mockRejectedValue(Object.assign(new Error('This game is already a league card.'), { hint: 'round_is_card' }));
     const { findByText, getByText } = render(wrap(<LeagueBoardScreen navigation={makeNav()} route={route} />));
     fireEvent.press(await findByText('Presentar la de noviembre'));
     fireEvent.press(await findByText('Sábado con Javi'));
-    await waitFor(() => getByText('Esta vuelta ya es una tarjeta de liga.'));
+    await waitFor(() => getByText('Esta partida ya es una tarjeta de la liga.'));
   });
 
   test('off the app: Add score for November', async () => {
@@ -150,6 +151,24 @@ describe('LeagueBoardScreen late card notice', () => {
     expect(await second.findByText('Presentada tarde · falta la foto de la tarjeta')).toBeTruthy();
     fireEvent.press(second.getByText('Añadir la foto'));
     expect(nav.navigate).toHaveBeenCalledWith('LeagueAddProof', { leagueId: 'L1', cardId: 'c-nov', resume: true });
+  });
+
+  test('the month-final banner says a late card can still change it while its late window is open', async () => {
+    const javiNov = novCard({
+      id: 'c-javi', userId: 'javi', status: 'confirmed', points: 34, netDifferential: -2, confirmation: 'photo',
+    });
+    store.getLeague.mockResolvedValue(snapshot([javiNov]));
+    const open = render(wrap(<LeagueBoardScreen navigation={makeNav()} route={route} />));
+    expect(await open.findByText('Noviembre ya es definitivo')).toBeTruthy();
+    expect(open.getByText('Puede cambiar si un admin aprueba una tarjeta tardía, hasta el 31 dic.')).toBeTruthy();
+    expect(open.queryByText('La clasificación está cerrada.')).toBeNull();
+    open.unmount();
+
+    // An older month (from the "Ranking updated" push): its late window is over.
+    store.getLeague.mockResolvedValue(snapshot([{ ...javiNov, month: '2026-10-01', monthKey: '2026-10' }]));
+    const old = render(wrap(<LeagueBoardScreen navigation={makeNav()} route={{ params: { leagueId: 'L1', finalMonth: '2026-10' } }} />));
+    expect(await old.findByText('Octubre ya es definitivo')).toBeTruthy();
+    expect(old.getByText('La clasificación está cerrada.')).toBeTruthy();
   });
 
   test('nothing in the grace days, or once my November card counts', async () => {

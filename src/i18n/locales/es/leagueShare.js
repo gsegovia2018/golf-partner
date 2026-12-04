@@ -23,6 +23,7 @@ export default {
   'league.share.tellGroup': 'Avisar en el chat del grupo',
   'league.share.finalBanner': '{month} ya es definitivo',
   'league.share.finalSub': 'La clasificación está cerrada.',
+  'league.share.finalSubLate': 'Puede cambiar si un admin aprueba una tarjeta tardía, hasta el {lastDay}.',
   'league.share.shareResults': 'Compartir los resultados',
   'league.share.msg.monthSoFar': { one: '{month} hasta hoy · queda {count} día', other: '{month} hasta hoy · quedan {count} días' },
   'league.share.msg.monthLastDay': '{month} hasta hoy · último día',

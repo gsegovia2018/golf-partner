@@ -122,6 +122,37 @@ describe('LeagueValidateScreen', () => {
     expect(navigation.replace).toHaveBeenCalledWith('LeagueBoard', { leagueId: 'L1' });
   });
 
+  test('a card of a closed month never asks for a marker: no candidates RPC, no "Who marked you?"', async () => {
+    store.getLeagueCard.mockResolvedValue({ id: 'card-1', status: 'missed', monthKey: '2026-10', lateAt: null });
+    const { findByText, queryByText } = render(wrap(<LeagueValidateScreen navigation={makeNav()} route={route} />));
+    expect(await findByText('Submit')).toBeTruthy();
+    expect(queryByText('WHO MARKED YOU?')).toBeNull();
+    expect(queryByText('Someone else')).toBeNull();
+    expect(store.getLeagueMarkerCandidates).not.toHaveBeenCalled();
+  });
+
+  test('a late card: late while it waits for an admin, the normal confirmed state once approved', async () => {
+    const lateCard = {
+      id: 'card-1', status: 'submitted', monthKey: '2026-10', lateAt: '2026-11-05T10:00:00Z',
+      notAnnounced: false, teeVerified: true, approvedAt: null, points: 38,
+    };
+    const lateRoute = { params: { ...route.params, submitted: true } };
+    store.getLeagueCard.mockResolvedValue(lateCard);
+    const first = render(wrap(<LeagueValidateScreen navigation={makeNav()} route={lateRoute} />));
+    expect(await first.findByText('Your October card went in late')).toBeTruthy();
+    expect(store.confirmLeagueCardByPartner).not.toHaveBeenCalled();
+    expect(store.getLeagueMarkerCandidates).not.toHaveBeenCalled();
+    first.unmount();
+
+    store.getLeagueCard.mockResolvedValue({
+      ...lateCard, status: 'confirmed', confirmation: 'admin', approvedAt: '2026-11-06T10:00:00Z',
+    });
+    const second = render(wrap(<LeagueValidateScreen navigation={makeNav()} route={lateRoute} />));
+    expect(await second.findByText('Approved by an admin')).toBeTruthy();
+    expect(second.queryByText('Your October card went in late')).toBeNull();
+    expect(store.confirmLeagueCardByPartner).not.toHaveBeenCalled();
+  });
+
   test('confirmed: a result card leads with the Stableford points and links to the card', async () => {
     store.confirmLeagueCardByPartner.mockResolvedValue({
       confirmed: true, settled: 18, partnerName: 'Javi', partnerUserId: 'user-2',

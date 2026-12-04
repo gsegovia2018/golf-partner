@@ -1,4 +1,6 @@
-import { isPosted } from '../store/leagueCardPhase';
+import {
+  CARD_STATUS, isLate, isPosted, needsApproval,
+} from '../store/leagueCardPhase';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, ScrollView, ActivityIndicator,
@@ -17,7 +19,7 @@ import {
   submitLeagueCard, confirmLeagueCardByPartner, getLeagueMarkerCandidates, requestLeagueMarker,
   remindLeagueMarker, cancelLeagueMarkerRequest, getLeagueCard, getLeagueCached, getLeague,
 } from '../store/leagueStore';
-import { scoreCard, cardMonth } from '../store/leagueRules';
+import { scoreCard, cardMonth, isMonthClosed } from '../store/leagueRules';
 import {
   monthName, formatNetDiffSigned, firstName, markerAskedLine, formatScore, formatToPar,
 } from '../store/leagueView';
@@ -94,6 +96,8 @@ export default function LeagueValidateScreen({ navigation, route }) {
   // The card as the server holds it (getLeagueCard, then what submit returns):
   // its month, frozen league handicap and, once submitted, the server's score.
   const [serverCard, setServerCard] = useState(null);
+  // getLeagueCard has answered (or failed): whether a marker applies is known.
+  const [cardRead, setCardRead] = useState(false);
   const autoChecked = useRef(false);
   // The league's format (cache first, then live): a medal league shows the
   // card's strokes to par where a Stableford one shows points.
@@ -184,20 +188,6 @@ export default function LeagueValidateScreen({ navigation, route }) {
     }
   }), [runAction, cardId, t]);
 
-  useEffect(() => {
-    let alive = true;
-    (async () => {
-      try {
-        const m = await getLeagueMarkerCandidates(cardId);
-        if (!alive) return;
-        setCandidates(m?.candidates ?? []);
-        setPending(m?.pending ?? null);
-      } catch { /* no picker: Someone else is the only chip */ }
-      if (alive) setMarkersLoaded(true);
-    })();
-    return () => { alive = false; };
-  }, [cardId]);
-
   // The note a marker left when they sent the card back (it was only in the
   // push). A failed read just means no note.
   const [returnNote, setReturnNote] = useState(null);
@@ -209,17 +199,41 @@ export default function LeagueValidateScreen({ navigation, route }) {
         if (alive && c) setServerCard(c);
         if (alive && c?.status === 'submitted' && c.returnedAt && c.markerNote) setReturnNote(c.markerNote);
       } catch { /* no note shown */ }
+      if (alive) setCardRead(true);
     })();
     return () => { alive = false; };
   }, [cardId]);
 
+  // A late card, or a card of a closed month still to be posted (it can only
+  // go in late), never uses a partner or a marker: no picker, no marker RPC.
+  const cardMonthKey = serverCard?.monthKey ?? serverCard?.month ?? null;
+  const noMarker = !!serverCard && (isLate(serverCard)
+    || (!isPosted(serverCard) && !!cardMonthKey && isMonthClosed(cardMonthKey)));
+
+  useEffect(() => {
+    if (!cardRead) return undefined;
+    if (noMarker) { setMarkersLoaded(true); return undefined; }
+    let alive = true;
+    (async () => {
+      try {
+        const m = await getLeagueMarkerCandidates(cardId);
+        if (!alive) return;
+        setCandidates(m?.candidates ?? []);
+        setPending(m?.pending ?? null);
+      } catch { /* no picker: Someone else is the only chip */ }
+      if (alive) setMarkersLoaded(true);
+    })();
+    return () => { alive = false; };
+  }, [cardId, cardRead, noMarker]);
+
   // Reopened for a submitted card: straight to the partner check, unless a
-  // marker is already asked (the waiting card is the state to show then).
+  // marker is already asked (the waiting card is the state to show then) or
+  // the card is late (an admin approves it instead).
   useEffect(() => {
     if (!submitted || !markersLoaded || autoChecked.current) return;
     autoChecked.current = true;
-    if (!pending) checkPartner();
-  }, [submitted, markersLoaded, pending, checkPartner]);
+    if (!pending && !noMarker) checkPartner();
+  }, [submitted, markersLoaded, pending, noMarker, checkPartner]);
 
   const pick = selected ?? (markersLoaded ? defaultPick(candidates) : null);
   const picked = candidates.find((c) => c.userId === pick) ?? null;
@@ -287,7 +301,7 @@ export default function LeagueValidateScreen({ navigation, route }) {
         setReturnNote(null);
         // A late card (its month closed): no partner check or marker, an
         // admin approves it (phase 'late').
-        if (scored.lateAt) return;
+        if (isLate(scored)) return;
         const r = await confirmLeagueCardByPartner(cardId);
         setResult(r);
         if (!r.confirmed && picked && !RESUBMIT_REASONS.includes(r.reason)) await ask(picked.userId, picked.name);
@@ -319,9 +333,12 @@ export default function LeagueValidateScreen({ navigation, route }) {
     <ScreenHeader onBack={goBoard} title={t('league.validate.headerTitle', { month })} numberOfLines={1} />
   );
 
+  // A late card: 'late' while it waits for an admin; once approved it is the
+  // normal confirmed state.
   const phase = leagueValidatePhase({
     loading, hasCard: !!card, result, pending, alreadySubmitted,
-    late: !!serverCard?.lateAt && isPosted(serverCard),
+    late: isLate(serverCard) && needsApproval(serverCard),
+    lateApproved: isLate(serverCard) && serverCard.status === CARD_STATUS.CONFIRMED && !needsApproval(serverCard),
   });
 
   if (phase === VALIDATE_PHASE.LOADING || phase === VALIDATE_PHASE.LOAD_FAILED) {
@@ -371,9 +388,7 @@ export default function LeagueValidateScreen({ navigation, route }) {
     && gamePlaying !== leaguePlaying;
   // Not announced in time, or a tee entered by hand: it counts once an admin
   // approves it (needsApproval; a late card too), not on confirmation.
-  const awaitingAdmin = !!serverCard
-    && (!!serverCard.notAnnounced || serverCard.teeVerified === false || !!serverCard.lateAt)
-    && !serverCard.approvedAt;
+  const awaitingAdmin = !!serverCard && needsApproval(serverCard);
   // The server refuses to submit an unrated tee (P0001); say so up front.
   const unrated = !rated && !alreadySubmitted && !result;
 
@@ -461,7 +476,9 @@ export default function LeagueValidateScreen({ navigation, route }) {
             <Feather name="check-circle" size={18} color={theme.accent.primary} style={{ marginRight: 12 }} />
             <View style={{ flex: 1 }}>
               <Text style={s.statusTitle}>
-                {t('league.validate.confirmedTitle', { partner: result.partnerName || t('league.validate.yourPartner'), settled: result.settled ?? 18 })}
+                {result?.confirmed
+                  ? t('league.validate.confirmedTitle', { partner: result.partnerName || t('league.validate.yourPartner'), settled: result.settled ?? 18 })
+                  : t('league.view.how.admin')}
               </Text>
               <Text style={s.statusSub}>{t(awaitingAdmin ? 'league.validate.confirmedAwaitingAdmin' : 'league.validate.confirmedSub')}</Text>
             </View>
@@ -648,10 +665,10 @@ export default function LeagueValidateScreen({ navigation, route }) {
           </TouchableOpacity>
         ) : (
           <>
-            {picker}
+            {!noMarker && picker}
             {picked
               ? <Text style={s.footnote}>{t('league.validate.footnotePicked', { name: firstName(picked.name) })}</Text>
-              : !result && <Text style={s.footnote}>{t('league.validate.footnote')}</Text>}
+              : !result && !noMarker && <Text style={s.footnote}>{t('league.validate.footnote')}</Text>}
             <TouchableOpacity
               style={[s.primaryBtn, (busy || missing.length > 0 || unrated) && s.disabled]}
               onPress={submitAndConfirm}

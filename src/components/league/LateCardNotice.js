@@ -8,7 +8,7 @@
 //            missed off-app card)
 //   waiting  my late card is in: «Presentada tarde · espera a {admin}», and
 //            «Añadir la foto» while an off-app one still lacks its photo
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, ActivityIndicator,
 } from 'react-native';
@@ -46,7 +46,13 @@ export default function LateCardNotice({
     await onPosted?.();
   });
 
-  // My finished games of that month, read when the sheet opens.
+  // My finished games of that month, read once each time the sheet opens. A
+  // board reload hands new `cards` objects: only a change to my own cards
+  // there (myCardsKey) reads them again.
+  const cardsRef = useRef(cards);
+  cardsRef.current = cards;
+  const myCardsKey = (cards ?? []).filter((c) => c.userId === meId)
+    .map((c) => `${c.id}:${c.status}:${c.voidKind ?? ''}`).sort().join(',');
   useEffect(() => {
     if (!open || options.app !== 'games') return undefined;
     let alive = true;
@@ -56,10 +62,10 @@ export default function LateCardNotice({
       try {
         list = (await loadAllTournamentsWithFallback())?.list ?? [];
       } catch { /* none to offer */ }
-      if (alive) setGames(lateAppRounds(list, { meId, monthKey, cards }));
+      if (alive) setGames(lateAppRounds(list, { meId, monthKey, cards: cardsRef.current }));
     })();
     return () => { alive = false; };
-  }, [open, options.app, meId, monthKey, cards]);
+  }, [open, options.app, meId, monthKey, myCardsKey]);
 
   if (!late) return null;
 

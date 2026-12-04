@@ -378,18 +378,50 @@ describe('LeagueCardScreen', () => {
       await waitFor(() => getByText('Posted late · 5 Nov'));
       expect(getByText("It doesn't count until you approve it.")).toBeTruthy();
       fireEvent.press(getByLabelText('Card actions'));
-      expect(getByText('Rejecting voids it: October is left without a card.')).toBeTruthy();
+      expect(getAllByText('Rejecting voids it: October is left without a card.')).toHaveLength(2);
       fireEvent.press(getByText('Approve card'));
       expect(getByText("It was posted late, after October closed, so it doesn't count until an admin approves it.")).toBeTruthy();
       fireEvent.press(lastOf(getAllByText('Approve card')));
       await waitFor(() => expect(store.approveLeagueCard).toHaveBeenCalledWith('c-javi'));
 
       fireEvent.press(getByLabelText('Card actions'));
-      fireEvent.press(getByText('Reject'));
+      fireEvent.press(lastOf(getAllByText('Reject')));
       expect(getByText("Reject Javi's card?")).toBeTruthy();
       expect(getByText("Javi can't post another October card.")).toBeTruthy();
       fireEvent.press(lastOf(getAllByText('Reject')));
       await waitFor(() => expect(store.voidLeagueCard).toHaveBeenCalledWith('c-javi', 'Wrong tee'));
+    });
+
+    test('an admin gets Approve and Reject on the card itself, opening the same sheets', async () => {
+      lateWindow();
+      store.getLeague.mockResolvedValue(snapshot([late()]));
+      store.approveLeagueCard.mockResolvedValue({ id: 'c-javi', approvedAt: 'x' });
+      const { getByText, getAllByText } = render(wrap(<LeagueCardScreen navigation={makeNav()} route={route('javi')} />));
+      await waitFor(() => getByText('Approve'));
+      expect(getByText('Reject')).toBeTruthy();
+      expect(getByText('Rejecting voids it: October is left without a card.')).toBeTruthy();
+      fireEvent.press(getByText('Reject'));
+      expect(getByText("Reject Javi's card?")).toBeTruthy();
+      fireEvent.press(getByText('Approve'));
+      expect(getByText("It was posted late, after October closed, so it doesn't count until an admin approves it.")).toBeTruthy();
+      fireEvent.press(lastOf(getAllByText('Approve card')));
+      await waitFor(() => expect(store.approveLeagueCard).toHaveBeenCalledWith('c-javi'));
+    });
+
+    test('no buttons on the card for its owner, nor once the late card is approved', async () => {
+      lateWindow();
+      store.getLeague.mockResolvedValue(snapshot([late()]));
+      mockMe = 'javi';
+      const owner = render(wrap(<LeagueCardScreen navigation={makeNav()} route={route('javi')} />));
+      await waitFor(() => owner.getByText('Posted late · 5 Nov'));
+      expect(owner.queryByText('Approve')).toBeNull();
+      owner.unmount();
+      mockMe = 'me';
+      store.getLeague.mockResolvedValue(snapshot([{ ...late(), status: 'confirmed', approvedAt: '2025-11-05T09:30:00Z' }]));
+      const done = render(wrap(<LeagueCardScreen navigation={makeNav()} route={route('javi')} />));
+      await waitFor(() => done.getByText('Posted late · 5 Nov'));
+      expect(done.queryByText('Approve')).toBeNull();
+      expect(done.queryByText('Reject')).toBeNull();
     });
 
     test('its owner reads that an admin approves it', async () => {

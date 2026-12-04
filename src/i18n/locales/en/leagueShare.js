@@ -23,6 +23,7 @@ export default {
   'league.share.tellGroup': 'Tell the group chat',
   'league.share.finalBanner': '{month} is final',
   'league.share.finalSub': 'The ranking is in.',
+  'league.share.finalSubLate': 'It can still change if an admin approves a late card, until {lastDay}.',
   'league.share.shareResults': 'Share the results',
   'league.share.msg.monthSoFar': { one: '{month} so far · {count} day left', other: '{month} so far · {count} days left' },
   'league.share.msg.monthLastDay': '{month} so far · last day',

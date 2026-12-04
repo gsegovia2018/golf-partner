@@ -29,7 +29,9 @@ import { useLeague } from '../hooks/useLeague';
 import useJoinRequestBoard from '../hooks/useJoinRequestBoard';
 import { leagueGate } from '../store/leagueJoinRequest';
 import { useMinuteClock } from '../hooks/useMinuteClock';
-import { isMissed, needsApproval, deadlineInfo, isMonthClosed, monthClosesAt, postOpensLater } from '../store/leagueRules';
+import {
+  isMissed, needsApproval, deadlineInfo, isMonthClosed, monthClosesAt, postOpensLater, lateWindowOpen, lateWindowLastDay,
+} from '../store/leagueRules';
 import { LEAGUE_FINAL_ENABLED } from '../store/leagueFinal';
 import { seasonPhase } from '../store/leagueSetup';
 import { seasonTable, monthResults, isMedalFormat } from '../store/leagueStandings';
@@ -724,7 +726,12 @@ export default function LeagueBoardScreen({ navigation, route }) {
                 <Text style={s.finalTitle}>
                   {t('league.share.finalBanner', { month: cap(formatDate(`${finalMonth}-01`, 'monthName')) })}
                 </Text>
-                <Text style={s.finalSub}>{t('league.share.finalSub')}</Text>
+                <Text style={s.finalSub}>
+                  {/* In its late window an approved late card can still move it. */}
+                  {lateWindowOpen(finalMonth, now)
+                    ? t('league.share.finalSubLate', { lastDay: formatDate(lateWindowLastDay(now), 'day') })
+                    : t('league.share.finalSub')}
+                </Text>
               </View>
             </View>
             <TouchableOpacity

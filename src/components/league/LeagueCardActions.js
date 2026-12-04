@@ -3,11 +3,16 @@
 // leagueView.cardActions: each states its deadline or consequence, and a
 // disabled one says why. The server still has the last word and its message
 // (or a friendlier one for the known hints) is shown in the sheet.
+// A late card waiting for approval also gets Approve (primary) and Reject
+// (secondary) on the card itself, for an admin the menu offers both to: the
+// same confirm sheets as the menu's items.
 import React, { useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import CardActionSheet from './CardActionSheet';
 import BottomSheet from '../BottomSheet';
+import { PrimaryButton, SecondaryButton } from '../ui/Buttons';
+import { isLate, needsApproval } from '../../store/leagueCardPhase';
 import { useTheme } from '../../theme/ThemeContext';
 import { useT, tr } from '../../i18n';
 import {
@@ -67,8 +72,31 @@ export default function LeagueCardActions({
     else setOpen(item.kind);
   }
 
+  const approveItem = (items ?? []).find((it) => it.kind === 'approve' && it.enabled);
+  const rejectItem = (items ?? []).find((it) => it.kind === 'reject' && it.enabled);
+  const decide = !!approveItem && !!rejectItem && isLate(card) && needsApproval(card);
+
   return (
     <>
+      {decide && (
+        <View style={s.decide}>
+          <View style={s.decideRow}>
+            <PrimaryButton
+              label={t('league.late.approve')}
+              onPress={() => pick(approveItem)}
+              style={s.decideBtn}
+              accessibilityRole="button"
+            />
+            <SecondaryButton
+              label={tr(rejectItem.title)}
+              onPress={() => pick(rejectItem)}
+              style={s.decideBtn}
+              accessibilityRole="button"
+            />
+          </View>
+          <Text style={s.decideNote}>{tr(rejectItem.sub)}</Text>
+        </View>
+      )}
       <BottomSheet visible={!!menuOpen} onClose={onMenuClose} sheetStyle={s.sheet}>
         <Text style={s.title} accessibilityRole="header">{t('league.actions.menu')}</Text>
         {(items ?? []).map((it) => {
@@ -121,5 +149,9 @@ function makeStyles(theme) {
     itemText: { flex: 1, minWidth: 0 },
     itemTitle: { fontFamily: 'PlusJakartaSans-Bold', fontSize: 15, lineHeight: 20 },
     itemSub: { fontFamily: 'PlusJakartaSans-Medium', fontSize: 12, lineHeight: 17, color: theme.text.secondary, marginTop: 1 },
+    decide: { marginTop: 4, marginBottom: 14, gap: 8 },
+    decideRow: { flexDirection: 'row', gap: 10 },
+    decideBtn: { flex: 1 },
+    decideNote: { fontFamily: 'PlusJakartaSans-Medium', fontSize: 12, lineHeight: 17, color: theme.text.secondary },
   });
 }
